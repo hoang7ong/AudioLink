@@ -296,11 +296,12 @@ def _message(text):
         print(text)
 
 
+PIP = "\npip install -r tools/requirements.txt"
 MISSING = {
-    "en": "A required library is missing (%s).\nOpen AudioLink.bat to install it.",
-    "vi": "Thiếu thư viện (%s).\nHãy mở app bằng AudioLink.bat để tự cài.",
-    "zh": "缺少所需的库（%s）。\n请通过 AudioLink.bat 启动以自动安装。",
-    "ja": "必要なライブラリがありません（%s）。\nAudioLink.bat から起動すると自動でインストールされます。",
+    "en": "A required library is missing (%s). Run:" + PIP,
+    "vi": "Thiếu thư viện (%s). Hãy chạy:" + PIP,
+    "zh": "缺少所需的库（%s）。请运行：" + PIP,
+    "ja": "必要なライブラリがありません（%s）。次を実行してください:" + PIP,
 }
 
 
@@ -326,24 +327,6 @@ def _set_icon(hwnd):
         icon = u.LoadImageW(None, ICON, 1, u.GetSystemMetrics(cx), u.GetSystemMetrics(cy), 0x10)
         if icon:
             u.SendMessageW(hwnd, 0x80, which, icon)       # WM_SETICON
-
-
-def _make_shortcut(log):
-    """File .bat/.pyw không đổi được icon, nên tạo lối tắt mang logo ngay cạnh app."""
-    try:
-        import comtypes
-        import comtypes.client
-        comtypes.CoInitialize()
-        shell = comtypes.client.CreateObject("WScript.Shell")
-        from comtypes.gen import IWshRuntimeLibrary
-        s = shell.CreateShortcut(os.path.join(HERE, "AudioLink.lnk")).QueryInterface(IWshRuntimeLibrary.IWshShortcut)
-        s.TargetPath = sys.executable
-        s.Arguments = '"%s"' % os.path.abspath(__file__)
-        s.WorkingDirectory = HERE
-        s.IconLocation = ICON + ",0"
-        s.Save()
-    except Exception as e:                    # noqa: BLE001
-        log.warning("Không tạo được lối tắt: %s", e)
 
 
 def _selftest(path):
@@ -403,8 +386,6 @@ def main():
             _set_icon(h)
         except Exception as e:                # noqa: BLE001
             api._log.warning("Không gắn được logo: %s", e)
-        if not getattr(sys, "frozen", False):
-            threading.Thread(target=_make_shortcut, args=(api._log,), daemon=True).start()
 
     win.events.shown += on_shown
     webview.start()

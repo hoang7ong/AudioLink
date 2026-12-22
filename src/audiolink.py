@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-audiolink.py — phần âm thanh của AudioLink (mở app bằng AudioLink.bat).
+audiolink.py — phần âm thanh của AudioLink.
 
 Máy A: thu tiếng máy hoặc từng app + micro, trộn, gửi PCM 48 kHz stereo 16-bit qua LAN.
 Máy B: nhận, phát vào CABLE cho OBS. Hai máy tìm và ghép nhau ở link.py.

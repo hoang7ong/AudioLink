@@ -1,11 +1,15 @@
-# Riêng của từng máy: khoá ghép máy, cấu hình, nhật ký
+# Per-machine data: pairing keys, settings, logs
 may-da-ghep.json*
 audiolink.ini
 *.log
-# Sinh ra khi chạy / đóng gói
+
+# Build output
 __pycache__/
-AudioLink.lnk
 build/
 dist/
 Output/
 build-log.txt
+
+# Personal publish helper
+/DAY-LEN-GITHUB.bat
+/tools/github.py

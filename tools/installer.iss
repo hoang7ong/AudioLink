@@ -1,7 +1,9 @@
 ; Kich ban bo cai (Inno Setup). tools\build.py goi file nay sau khi da co dist\AudioLink.exe
 
 #define AppName "AudioLink"
-#define AppVer  "2.0.0"
+#ifndef AppVer
+  #define AppVer "0.0.0"
+#endif
 
 [Setup]
 SourceDir=..
@@ -16,14 +18,14 @@ OutputBaseFilename=AudioLink-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=audiolink.ico
+SetupIconFile=src\audiolink.ico
+VersionInfoVersion={#AppVer}
 UninstallDisplayIcon={app}\AudioLink.exe
 PrivilegesRequiredOverridesAllowed=dialog
 PrivilegesRequired=lowest
 
 [Files]
 Source: "dist\AudioLink.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "HUONG-DAN.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\AudioLink"; Filename: "{app}\AudioLink.exe"; AppUserModelID: "Long.AudioLink"

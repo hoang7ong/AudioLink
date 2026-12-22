@@ -1,4 +1,4 @@
-name: Build installer
+name: Release
 
 on:
   push:
@@ -6,10 +6,13 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+env:
+  APP_VERSION: 2.0.${{ github.run_number }}
 
 jobs:
-  build:
+  release:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -23,8 +26,16 @@ jobs:
         with:
           name: build-log
           path: build-log.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AudioLink-Setup
-          path: Output/AudioLink-Setup.exe
-          if-no-files-found: error
+          retention-days: 7
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$APP_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Output/AudioLink-Setup.exe --clobber
+          else
+            gh release create "$tag" Output/AudioLink-Setup.exe --target "$GITHUB_SHA" \
+              --title "AudioLink $APP_VERSION" --notes-file .github/release-notes.md
+          fi

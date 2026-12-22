@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tạo bộ cài AudioLink-Setup.exe. TAO-INSTALLER.bat và GitHub Actions cùng chạy file này.
+"""Tạo bộ cài AudioLink-Setup.exe. Chạy: python tools/build.py (GitHub Actions cũng dùng file này).
 
 Mọi chi tiết ghi vào build-log.txt. Chữ in ra màn hình không dấu để cmd nào cũng hiện đúng.
 """
@@ -15,6 +15,7 @@ EXE = os.path.join(ROOT, "dist", "AudioLink.exe")
 SETUP = os.path.join(ROOT, "Output", "AudioLink-Setup.exe")
 SPARE = "3.13"                    # bản Python dự phòng nếu bản đang có quá mới cho PyInstaller
 CI = bool(os.environ.get("GITHUB_ACTIONS"))
+VERSION = os.environ.get("APP_VERSION") or "0.0.0"      # GitHub Actions đặt số bản
 
 
 class Fail(Exception):
@@ -60,12 +61,12 @@ def build_exe():
     # gọi qua "python -m" vì lệnh pyinstaller thường không có trong PATH
     if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noconsole",
             "--name", "AudioLink", "--specpath", "build",
-            "--icon", os.path.join(ROOT, "audiolink.ico"),
-            "--add-data", os.path.join(ROOT, "ui.html") + os.pathsep + ".",
-            "--add-data", os.path.join(ROOT, "audiolink.ico") + os.pathsep + ".",
+            "--icon", os.path.join(ROOT, "src", "audiolink.ico"),
+            "--add-data", os.path.join(ROOT, "src", "ui.html") + os.pathsep + ".",
+            "--add-data", os.path.join(ROOT, "src", "audiolink.ico") + os.pathsep + ".",
             "--collect-all", "pyaudiowpatch", "--collect-all", "webview",
             "--hidden-import", "audiolink", "--hidden-import", "proc_capture", "--hidden-import", "link",
-            "AudioLink.pyw"]) or not os.path.exists(EXE):
+            os.path.join("src", "AudioLink.pyw")]) or not os.path.exists(EXE):
         raise Fail("Dong goi AudioLink.exe that bai")
     return selftest()
 
@@ -85,8 +86,8 @@ def selftest():
         say("      Tu kiem tra AudioLink.exe: OK")
         return True
     say("[!] CANH BAO: AudioLink.exe chua qua duoc buoc tu kiem tra:\n" + text)
-    if CI:
-        print("::warning::Self-test: " + text.splitlines()[-1])
+    if CI:                        # bản phát hành thì phải chạy được, không cho qua
+        raise Fail("AudioLink.exe khong qua buoc tu kiem tra")
     return False
 
 
@@ -119,7 +120,7 @@ def build_setup():
                    "    Trong luc do co the dung luon file dist\\AudioLink.exe")
     if os.path.exists(SETUP):
         os.remove(SETUP)
-    if run([iscc, os.path.join("tools", "installer.iss")]) or not os.path.exists(SETUP):
+    if run([iscc, "/DAppVer=" + VERSION, os.path.join("tools", "installer.iss")]) or not os.path.exists(SETUP):
         raise Fail("Inno Setup bao loi")
 
 

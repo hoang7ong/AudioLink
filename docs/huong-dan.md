@@ -4,24 +4,13 @@ Truyền tiếng từ máy chơi game sang máy stream qua mạng LAN.
 
 ## Cài (cả hai máy)
 
-1. Cài Python từ python.org, nhớ tick **Add python.exe to PATH**.
-2. Riêng máy stream: cài VB-Audio Virtual Cable (vb-audio.com/Cable) rồi khởi động lại máy.
-3. Bấm đúp **AudioLink.bat**. Lần đầu app tự tải thư viện, chờ một chút.
+1. Riêng máy stream: cài VB-Audio Virtual Cable (vb-audio.com/Cable) rồi khởi động lại máy.
+2. Tải `AudioLink-Setup.exe` ở mục **Releases** và chạy ở cả hai máy. Chọn cài cho **mọi người dùng**
+   (all users) thì bộ cài tự mở tường lửa.
+3. Windows báo "Unknown publisher" vì bộ cài chưa có chữ ký số: bấm More info → Run anyway.
 4. Windows hỏi về tường lửa: chọn **cho phép** ở mạng Private.
 
-### Tạo bộ cài (máy kia không cần Python)
-
-- **DAY-LEN-GITHUB.bat**: đưa code lên kho GitHub riêng tư của bạn, GitHub tạo bộ cài rồi tự tải về.
-  Lần đầu cần đăng nhập GitHub trên trình duyệt.
-- **TAO-INSTALLER.bat**: tạo bộ cài ngay trên máy bạn, không cần GitHub.
-
-Cả hai cách đều ra `Output\AudioLink-Setup.exe`, chép sang cả hai máy để cài. Windows báo
-"Unknown publisher" vì bộ cài chưa có chữ ký số: bấm More info → Run anyway.
-
 App mở bằng tiếng Anh. Đổi ngôn ngữ: ⚙ → **Language** (English, Tiếng Việt, 简体中文, 日本語).
-
-Sau lần mở đầu, trong thư mục có thêm lối tắt **AudioLink** mang logo của app. Từ đó mở bằng lối
-tắt này, và có thể chép nó ra Desktop.
 
 ## Ghép hai máy (chỉ làm một lần)
 
