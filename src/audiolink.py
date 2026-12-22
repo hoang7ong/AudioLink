@@ -65,6 +65,7 @@ CONCEAL_MAX_PACKETS = 3          # [receiver] che tối đa ngần này gói m�
 # Máy B (chỉ stream): có thể để "above_normal". App tự chọn theo vai nếu để "auto".
 PROCESS_PRIORITY = "auto"        # auto|normal|above_normal|high
 STATS_EVERY_S = 2.0
+LOG_EVERY_S = 60.0               # ghi một dòng thống kê vào nhật ký mỗi phút
 
 # ============================================================================
 # HẾT PHẦN CẤU HÌNH
@@ -425,10 +426,6 @@ def setup_logging(name):
         log.addHandler(fh)
     except OSError:
         pass
-    if sys.stdout is not None:            # pythonw.exe không có cửa sổ → bỏ qua
-        sh = logging.StreamHandler(sys.stdout)
-        sh.setFormatter(fmt)
-        log.addHandler(sh)
     return log
 
 
@@ -873,7 +870,7 @@ def run_sender(tx, log):
             s.start_stream()
         log.info("Đang gửi tới %s:%d (48000 Hz, stereo, 16-bit, gói 5 ms)", RECEIVER_IP, UDP_PORT)
 
-        last_stats = time.monotonic()
+        last_stats = last_log = time.monotonic()
         last_sent = tx.sent
         while True:
             time.sleep(0.25)
@@ -911,8 +908,9 @@ def run_sender(tx, log):
                     gs = game_eb.stats()
                     line += (f" | đệm game {gs['fill_ms']:5.1f} ms ({gs['ppm']:+.0f} ppm) "
                              f"rách {gs['underruns']}")
-                if sys.stdout is not None:
-                    print(line, flush=True)
+                if now - last_log >= LOG_EVERY_S:
+                    last_log = now
+                    log.info(line)
                 tx.peak = {"game": 0.0, "mic": 0.0, "out": 0.0}
                 tx.limiter.min_gain = 1.0
                 last_stats, last_sent = now, tx.sent
@@ -1131,7 +1129,7 @@ def run_receiver(log, state):
         stream.start_stream()
         log.info("Đang nghe UDP cổng %d", LISTEN_PORT)
 
-        last_stats = time.monotonic()
+        last_stats = last_log = time.monotonic()
         last_rx_count = net.received
         waiting_logged = False
         while True:
@@ -1160,10 +1158,11 @@ def run_receiver(log, state):
                      lost=net.lost, receiving=(net.last_rx and now - net.last_rx < 1.0))
             if now - last_stats >= STATS_EVERY_S:
                 rate = (net.received - last_rx_count) / (now - last_stats)
-                if sys.stdout is not None:
-                    print(f"{rate:5.0f} gói/s | đệm {s['fill_ms']:5.1f} ms (biên {s['margin_ms']:.1f}) | "
+                if now - last_log >= LOG_EVERY_S:
+                    last_log = now
+                    log.info(f"{rate:5.0f} gói/s | đệm {s['fill_ms']:5.1f} ms (biên {s['margin_ms']:.1f}) | "
                           f"bù {s['ppm']:+5.0f} ppm | rách {s['underruns']} | tràn {s['overflows']} | "
-                          f"mất {net.lost} muộn {net.late} hỏng {net.bad}", flush=True)
+                          f"mất {net.lost} muộn {net.late} hỏng {net.bad}")
                 last_stats, last_rx_count = now, net.received
     finally:
         if stream is not None:
@@ -1235,4 +1234,5 @@ def _engine_loop(role, log, state):
 
 
 if __name__ == "__main__":          # python audiolink.py: chỉ để xem tên thiết bị
+    sys.stdout.reconfigure(errors="replace")
     list_devices()

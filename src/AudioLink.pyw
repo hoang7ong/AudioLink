@@ -350,6 +350,9 @@ def _selftest(path):
 
 
 def main():
+    for out in (sys.stdout, sys.stderr):      # Windows thường không in được tiếng Việt ra đây
+        if out is not None:
+            out.reconfigure(errors="replace")
     if "--selftest" in sys.argv:
         _selftest(sys.argv[-1])
         return
