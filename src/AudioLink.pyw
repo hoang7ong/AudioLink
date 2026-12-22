@@ -84,8 +84,62 @@ FIELDS = {
     "loop": ("sender", "loopback_device_name", ""), "mic": ("sender", "mic_device_name", "Maonocaster"),
     "source": ("sender", "audio_source", "all"), "apps": ("sender", "app_list", ""),
     "out": ("receiver", "output_device_name", "CABLE Input"), "margin": ("receiver", "jitter_margin_ms", "2"),
+    "tray_tip": ("DEFAULT", "tray_tip_shown", ""),
 }
 NEEDS_RESTART = {"sender": ("loop", "mic", "source"), "receiver": ("out", "margin")}
+
+
+TRAY = {     # mở, thoát, câu báo lần đầu bấm X
+    "en": ("Open AudioLink", "Exit", "AudioLink is still running here. Right-click the icon to exit."),
+    "vi": ("Mở AudioLink", "Thoát", "AudioLink vẫn đang chạy ở đây. Chuột phải vào biểu tượng để thoát."),
+    "zh": ("打开 AudioLink", "退出", "AudioLink 仍在此处运行。右键单击图标可退出。"),
+    "ja": ("AudioLink を開く", "終了", "AudioLink はここで動作しています。終了するにはアイコンを右クリックします。"),
+}
+LOCK_PORT = 50558                            # giữ chỗ để không mở trùng; bản mở sau gõ cửa vào đây
+
+
+class Tray:
+    """Biểu tượng cạnh đồng hồ. Phải tạo trên luồng giao diện của Windows Forms."""
+
+    def __init__(self, get_lang, on_open, on_exit):
+        import clr
+        clr.AddReference("System.Windows.Forms")
+        clr.AddReference("System.Drawing")
+        from System.Drawing import Icon
+        from System.Windows.Forms import ContextMenuStrip, MouseButtons, NotifyIcon, SystemInformation, ToolTipIcon
+
+        def later(fn):                       # không làm việc nặng trên luồng giao diện
+            threading.Thread(target=fn, daemon=True).start()
+
+        def relabel(*_):
+            self._open.Text, self._exit.Text = TRAY.get(get_lang(), TRAY["en"])[:2]
+
+        def clicked(sender, e):
+            if e.Button == MouseButtons.Left:
+                later(on_open)
+
+        self._menu = ContextMenuStrip()
+        self._open = self._menu.Items.Add("Open")
+        self._exit = self._menu.Items.Add("Exit")
+        self._open.Click += lambda s, e: later(on_open)
+        self._exit.Click += lambda s, e: later(on_exit)
+        self._menu.Opening += relabel
+        relabel()
+        size = SystemInformation.SmallIconSize
+        self._icon = NotifyIcon()
+        self._icon.Icon = Icon(ICON, size.Width, size.Height)
+        self._icon.Text = "AudioLink"
+        self._icon.ContextMenuStrip = self._menu
+        self._icon.MouseClick += clicked
+        self._icon.Visible = True
+        self._info = ToolTipIcon.Info
+
+    def tell(self, text):
+        self._icon.ShowBalloonTip(5000, "AudioLink", text, self._info)
+
+    def remove(self):
+        self._icon.Visible = False           # không thì icon ma còn lại tới khi rê chuột qua
+        self._icon.Dispose()
 
 
 class Api:
@@ -98,6 +152,8 @@ class Api:
         self._lock = threading.RLock()
         self._devices = None
         self._ask = None
+        self._tray = None
+        self._quitting = False
         self._push = threading.Event()
         self._cfg = self._load()
         if self._cfg["role"] not in ("sender", "receiver"):     # lần đầu: máy có CABLE thường là máy stream
@@ -156,9 +212,12 @@ class Api:
                 self._log.warning("Không đọc lại được danh sách thiết bị: %s", e)
         elif A.pyaudio is not None:
             p = A.pyaudio.PyAudio()
+            devs = []
             try:
                 devs = [d for d in A.wasapi_devices(p)[1]
                         if not d.get("isLoopbackDevice") and "[loopback]" not in d["name"].lower()]
+            except OSError as e:              # máy không có thiết bị âm thanh nào
+                self._log.warning("Không đọc được thiết bị: %s", e)
             finally:
                 p.terminate()
             found = {"outs": [d["name"] for d in devs if d["maxOutputChannels"] > 0],
@@ -179,7 +238,7 @@ class Api:
         """Lưu và áp dụng ngay. Đổi danh sách app không làm ngắt tiếng."""
         with self._lock:
             old = dict(self._cfg)
-            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k != "role"})
+            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip")})
             self._save()
             A.APP_LIST = self._cfg["apps"]
             if self._running() and any(old[k] != self._cfg[k] for k in NEEDS_RESTART[self._cfg["role"]]):
@@ -246,9 +305,7 @@ class Api:
             try:
                 if p and p["ask"] and p["sid"] != asked:
                     asked = p["sid"]
-                    w.restore()
-                    w.on_top = True
-                    w.on_top = False
+                    self._show()
                 w.evaluate_js("if(window.refresh)refresh();0")
             except Exception:                 # noqa: BLE001 — cửa sổ chưa mở xong / đang đóng
                 pass
@@ -294,8 +351,73 @@ class Api:
         self._window.minimize()
 
     def close(self):
-        A.STOP_EVENT.set()
+        """Nút X: chỉ ẩn cửa sổ, tiếng vẫn chạy. Tắt hẳn bằng Exit ở biểu tượng cạnh đồng hồ."""
+        if self._tray is None:                # không tạo được biểu tượng thì đừng giấu mất cửa sổ
+            self._window.minimize()
+            return
+        self._window.hide()
+        if not self._cfg["tray_tip"]:
+            self._cfg["tray_tip"] = "1"
+            self._save()
+            self._on_ui(lambda: self._tray.tell(TRAY.get(self._cfg["lang"], TRAY["en"])[2]))
+
+    def _on_ui(self, fn):
+        from System import Action
+        self._window.native.Invoke(Action(fn))
+
+    def _show(self):
+        self._window.show()
+        self._window.restore()
+        try:
+            self._on_ui(lambda: self._window.native.Activate())
+        except Exception as e:                # noqa: BLE001
+            self._log.warning("Không đưa được cửa sổ lên trước: %s", e)
+
+    def _exit(self):
+        self._quitting = True
+        if self._tray is not None:
+            tray, self._tray = self._tray, None
+            try:
+                self._on_ui(tray.remove)
+            except Exception:                 # noqa: BLE001
+                pass
         self._window.destroy()
+
+    def _closing(self):
+        """Alt+F4 hay Close window ở thanh tác vụ: xử lý như nút X."""
+        if self._quitting:
+            return True
+        threading.Thread(target=self.close, daemon=True).start()
+        return False
+
+    def _attach(self):
+        """Gắn biểu tượng cạnh đồng hồ và cho phép Windows tắt máy, Task Manager tắt app."""
+        form = self._window.native
+
+        def build():
+            try:
+                from System.Windows.Forms import CloseReason
+
+                def allow(sender, e):         # chạy sau _closing: chỉ chặn khi chính người dùng bấm đóng
+                    if e.CloseReason != CloseReason.UserClosing:
+                        e.Cancel = False
+                form.FormClosing += allow
+                self._tray = Tray(lambda: self._cfg["lang"], self._show, self._exit)
+            except Exception as e:            # noqa: BLE001
+                self._log.warning("Không tạo được biểu tượng cạnh đồng hồ: %s", e)
+        self._on_ui(build)
+
+    def _listen(self, lock):
+        """Mở app lần nữa khi đang chạy ẩn: hiện lại cửa sổ này."""
+        while True:
+            try:
+                lock.accept()[0].close()
+            except OSError:
+                return
+            try:
+                self._show()
+            except Exception as e:            # noqa: BLE001
+                self._log.warning("Không hiện lại được cửa sổ: %s", e)
 
 
 def _message(text):
@@ -339,6 +461,48 @@ def _set_icon(hwnd):
             u.SendMessageW(hwnd, 0x80, which, icon)       # WM_SETICON
 
 
+def _wake():
+    """Bản mở sau: nhường quyền lên trước cho bản đang chạy rồi gõ cửa."""
+    try:
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+    except Exception:                         # noqa: BLE001
+        pass
+    try:
+        socket.create_connection(("127.0.0.1", LOCK_PORT), 2).close()
+    except OSError:
+        pass
+
+
+def _probe_window(api, path):
+    """tools/build.py: thử nút X, Alt+F4, mở lại và Exit trên Windows thật."""
+    import time
+    guard = threading.Timer(60, lambda: os._exit(3))      # treo thì tự thoát
+    guard.daemon = True
+    guard.start()
+    form, steps = api._window.native, []
+
+    def state(name, want):
+        for _ in range(50):
+            if bool(form.Visible) == want:
+                break
+            time.sleep(0.1)
+        steps.append("%s=%s" % (name, "ok" if bool(form.Visible) == want else "SAI"))
+    try:
+        time.sleep(3)
+        steps.append("tray=%s" % ("ok" if api._tray else "SAI"))
+        api.close(); state("nut-X-an", False)
+        _wake(); state("mo-lai-hien", True)
+        api._on_ui(form.Close); state("Alt-F4-an", False)
+        api._show(); state("hien", True)
+    except BaseException:                     # noqa: BLE001
+        import traceback
+        steps.append("SAI\n" + traceback.format_exc())
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(" ".join(steps))
+    api._exit()
+
+
 def _selftest(path):
     """tools/build.py gọi sau khi đóng gói: file exe có đủ thư viện và giao diện không."""
     try:
@@ -375,8 +539,12 @@ def main():
         return
     with open(HTML, encoding="utf-8") as f:
         html = f.read()
-    lock = A.single_instance(50558)           # không mở trùng 2 cửa sổ
+    auto = "--autostart" in sys.argv
+    probe = sys.argv[-1] if "--selftest-window" in sys.argv else None
+    lock = A.single_instance(LOCK_PORT)       # không mở trùng 2 cửa sổ
     if lock is None:
+        if not auto:
+            _wake()
         return
     try:
         import ctypes
@@ -387,7 +555,7 @@ def main():
     win = api._window = webview.create_window(
         "AudioLink", html=html, js_api=api, width=WIN_W, height=WIN_H, resizable=False,
         background_color="#202020", frameless=True, easy_drag=False,
-        minimized="--autostart" in sys.argv,
+        minimized=auto,
     )
 
     def on_shown():
@@ -399,10 +567,20 @@ def main():
             _set_icon(h)
         except Exception as e:                # noqa: BLE001
             api._log.warning("Không gắn được logo: %s", e)
+        try:
+            api._attach()
+        except Exception as e:                # noqa: BLE001
+            api._log.warning("Không gắn được khay hệ thống: %s", e)
+        threading.Thread(target=api._listen, args=(lock,), daemon=True).start()
+        if auto and api._tray is not None:    # bật cùng Windows: nằm yên ở khay
+            win.hide()
+        if probe:
+            threading.Thread(target=_probe_window, args=(api, probe), daemon=True).start()
 
     win.events.shown += on_shown
+    win.events.closing += api._closing
     webview.start()
-    A.STOP_EVENT.set()
+    api._stop()
 
 
 if __name__ == "__main__":

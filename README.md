@@ -25,6 +25,8 @@ Send game audio and your microphone from a gaming PC to a streaming PC over your
 
 You only pair once.
 
+Closing the window keeps AudioLink running in the system tray. To quit, right-click the tray icon and choose **Exit**.
+
 ## Set up OBS
 
 1. Set **Settings → Audio → Sample Rate** to 48 kHz.

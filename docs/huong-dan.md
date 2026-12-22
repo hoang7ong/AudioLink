@@ -49,7 +49,8 @@ lại máy. Có nhưng bị mờ: chuột phải → **Enable**.
 
 ## Khác
 
-- Nút ✕ tắt app và ngừng truyền. Muốn chạy ngầm thì bấm thu nhỏ.
-- ⚙ → **Mở cùng Windows**: bật máy là app tự mở thu nhỏ và tự nối lại.
+- Nút ✕ chỉ ẩn cửa sổ, tiếng vẫn truyền. Tắt hẳn: chuột phải vào biểu tượng AudioLink cạnh đồng hồ
+  (có thể nằm trong mũi tên ^) → **Thoát**. Bấm vào biểu tượng để mở lại.
+- ⚙ → **Mở cùng Windows**: bật máy là app tự chạy ẩn cạnh đồng hồ và tự nối lại.
 - Rách tiếng: ở máy stream, ⚙ → tăng **Đệm chống rách tiếng** lên 4 hoặc 5.
 - Nghe lặp giọng: Windows → mic → Properties → Listen → bỏ tick "Listen to this device".

@@ -84,11 +84,27 @@ def selftest():
             text = f.read().strip()
     if text == "OK":
         say("      Tu kiem tra AudioLink.exe: OK")
+        if CI:                    # trên máy thật thì thôi, khỏi mở cửa sổ và đụng cấu hình
+            probe_window()
         return True
     say("[!] CANH BAO: AudioLink.exe chua qua duoc buoc tu kiem tra:\n" + text)
     if CI:                        # bản phát hành thì phải chạy được, không cho qua
         raise Fail("AudioLink.exe khong qua buoc tu kiem tra")
     return False
+
+
+def probe_window():
+    """Mở cửa sổ thật, thử nút X và Exit. Chỉ ghi lại kết quả, không chặn việc phát hành."""
+    out = os.path.join(ROOT, "build", "window.txt")
+    if os.path.exists(out):
+        os.remove(out)
+    code = run([EXE, "--selftest-window", out], timeout=120)
+    text = "khong co ket qua"
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            text = f.read().strip()
+    bad = code or "SAI" in text or "tray=ok" not in text
+    say("      %sThu cua so (ma thoat %s): %s" % ("CANH BAO: " if bad else "", code, text))
 
 
 def find_iscc():

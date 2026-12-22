@@ -23,6 +23,7 @@ VersionInfoVersion={#AppVer}
 UninstallDisplayIcon={app}\AudioLink.exe
 PrivilegesRequiredOverridesAllowed=dialog
 PrivilegesRequired=lowest
+CloseApplications=no
 
 [Files]
 Source: "dist\AudioLink.exe"; DestDir: "{app}"; Flags: ignoreversion
