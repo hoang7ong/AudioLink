@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AudioLink</title>
+<style>
+/* Màu: bảng màu tối của WinUI (Microsoft). Icon: Segoe Fluent Icons có sẵn trong Windows.
+   --accent do app đọc từ màu nhấn trong Cài đặt Windows, đây chỉ là giá trị mặc định của WinUI. */
+:root{
+  color-scheme:dark;
+  --base:#202020; --card:#ffffff0d; --card-line:#00000040;
+  --ctl:#ffffff0f; --ctl-hover:#ffffff15; --ctl-press:#ffffff08; --ctl-line:#ffffff12;
+  --t1:#fff; --t2:#ffffffc5; --t3:#ffffff87; --t4:#ffffff5d;
+  --strong:#ffffff8b; --flyout:#2c2c2c; --divider:#ffffff15;
+  --accent:#60cdff; --accent-text:#99ebff; --caution:#fce100;
+}
+*{box-sizing:border-box}
+html{height:100%;background:var(--base);--font:"Segoe UI Variable Text","Segoe UI",sans-serif;--big:"Segoe UI Variable Display","Segoe UI",sans-serif}
+html:lang(zh){--font:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;--big:"Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif}
+html:lang(ja){--font:"Segoe UI Variable Text","Segoe UI","Yu Gothic UI",Meiryo,sans-serif;--big:"Segoe UI Variable Display","Segoe UI","Yu Gothic UI",Meiryo,sans-serif}
+/* Mọi thứ co theo chiều cao thật của cửa sổ, không khối nào cao cố định để bị cắt */
+body{margin:0;height:100%;position:relative;overflow:hidden;display:flex;flex-direction:column;container-type:size;background:var(--base);color:var(--t1);
+  font:14px/20px var(--font);user-select:none;cursor:default}
+button,input{font:inherit;color:inherit}
+.ic{font-family:"Segoe Fluent Icons","Segoe MDL2 Assets";font-size:16px;line-height:1;font-weight:400;font-style:normal;flex:none}
+:focus{outline:none} :focus-visible{outline:2px solid #fff;outline-offset:1px}
+[hidden]{display:none!important}
+
+.bar{display:flex;height:32px;flex:none}
+.bar .drag{flex:1}
+.bar button{width:46px;border:0;background:none}
+.bar button .ic{font-size:10px}
+.bar button.gear .ic{font-size:16px}
+.bar button:hover{background:var(--ctl)}
+.bar button.x:hover{background:#c42b1c}
+.bar button:disabled{color:var(--t4);background:none}
+
+main{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 36px 32px}
+header{display:flex;align-items:center;gap:16px;height:44px;margin-bottom:16px;flex:none}
+.sig{display:flex;align-items:flex-end;gap:5px;height:30px;margin-left:4px;flex:none}
+.sig i{width:3px;border-radius:2px;background:var(--t4)}
+.sig i:nth-child(1){height:6px}.sig i:nth-child(2){height:14px}.sig i:nth-child(3){height:22px}.sig i:nth-child(4){height:30px}
+.live .sig i{background:var(--t1)}
+header .t{flex:1;min-width:0}
+h1{margin:0;font:600 20px/26px var(--big)}
+#sub{font-size:12px;line-height:16px;color:var(--t2);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.btn{height:32px;padding:0 16px;border-radius:4px;border:1px solid var(--ctl-line);background:var(--ctl);background-clip:padding-box;white-space:nowrap}
+.btn:hover{background-color:var(--ctl-hover)} .btn:active{background-color:var(--ctl-press);color:var(--t2)} .btn:disabled{color:var(--t4)}
+
+.card{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden auto;background:var(--card);border-radius:8px}
+.card>section{padding:16px;flex:none}
+.card>section+section{border-top:1px solid var(--card-line)}
+.route{display:grid;grid-template-columns:1fr 40px 1fr;align-items:center;height:68px;padding:0 16px!important}
+.pc{display:flex;align-items:center;gap:14px;min-width:0}
+.pc.r{flex-direction:row-reverse;text-align:right}
+.pc .ic{font-size:30px}
+.pc b{display:block;font-weight:600} .pc span{display:block;font-size:12px;line-height:16px;color:var(--t2)}
+.pc div{min-width:0} .pc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swap{width:36px;height:36px;border:0;border-radius:4px;background:none;justify-self:center}
+.swap:hover{background:var(--ctl)}
+
+h2{margin:0 0 8px;font-size:14px;line-height:20px;font-weight:600;display:flex;align-items:center;gap:8px}
+.info{position:relative;color:var(--accent-text);display:flex}
+.pair{display:grid;grid-template-columns:220px 1fr 220px;row-gap:8px;align-items:center}
+.pair .lab{grid-row:1} .pair .a{grid-column:1} .pair .c{grid-column:3} .pair .lab.c{text-align:right}
+.pair .arw{grid-column:2;grid-row:2;justify-self:center;font-size:20px;font-weight:700}
+.pair .v{grid-row:2;height:32px}
+.txt{line-height:32px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.txt.c{text-align:right}
+
+.combo{width:100%;display:flex;align-items:center;gap:10px;height:32px;padding:0 11px;border-radius:4px;
+  border:1px solid var(--ctl-line);background:var(--ctl);background-clip:padding-box;text-align:left}
+.combo:hover{background-color:var(--ctl-hover)}
+.combo span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.combo .chev{font-size:12px;color:var(--t2)}
+
+.fly{position:absolute;z-index:30;background:var(--flyout);border:1px solid #00000033;border-radius:8px;
+  box-shadow:0 8px 16px #00000042,inset 0 0 0 1px #ffffff0f;padding:4px;display:flex;flex-direction:column}
+.fly .list{overflow-y:auto;min-height:0}
+.it{position:relative;width:100%;min-height:34px;display:flex;align-items:center;gap:12px;padding:6px 12px;border:0;border-radius:4px;background:none;text-align:left}
+.it:hover,.it.on{background:var(--ctl)}
+.it.on::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:2px;background:var(--accent)}
+.it span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it small{font-size:12px;color:var(--t3)}
+.chk{width:18px;height:18px;border-radius:4px;border:1px solid var(--strong);background:#00000019;display:grid;place-items:center;color:transparent;flex:none}
+.chk.ic{font-size:12px}
+[aria-checked=true]>.chk{background:var(--accent);border-color:var(--accent);color:#000}
+.sep{height:1px;background:var(--divider);margin:4px -4px;flex:none}
+.empty{padding:8px 12px;color:var(--t2);font-size:12px;line-height:16px}
+.add{display:flex;gap:8px;padding:4px;flex:none}
+.tb{height:32px;min-width:0;width:100%;padding:0 10px;border-radius:4px;border:1px solid var(--ctl-line);border-bottom-color:var(--strong);background:var(--ctl);user-select:text}
+.tb:focus{background:#1e1e1eb3;border-bottom:2px solid var(--accent);outline:none}
+.tb::placeholder{color:var(--t3)}
+
+/* Thanh cuộn kiểu WinUI: mảnh, không nền, không nút mũi tên */
+::-webkit-scrollbar{width:10px;background:transparent}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-thumb{background:var(--strong);background-clip:padding-box;border:4px solid transparent;border-radius:5px}
+::-webkit-scrollbar-thumb:hover{border-width:2px;background-clip:padding-box}
+
+/* màn quét + hộp mã */
+.scan .sig i{animation:sc 1.6s steps(1) infinite}
+.scan .sig i:nth-child(2){animation-delay:.2s}.scan .sig i:nth-child(3){animation-delay:.4s}.scan .sig i:nth-child(4){animation-delay:.6s}
+@keyframes sc{0%{background:var(--t1)}50%{background:var(--t4)}}
+body.idle .sig i{animation:none}
+#peers{flex:1 1 0!important;min-height:0;overflow-y:auto;padding:4px!important}
+.peer{display:flex;align-items:center;gap:14px;min-height:52px;padding:6px 12px}
+.peer+.peer{border-top:1px solid var(--divider)}
+.peer>.ic{font-size:20px}.peer div{flex:1;min-width:0}
+.peer b,.peer span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.peer b{font-weight:600}.peer span{font-size:12px;line-height:16px;color:var(--t2)}
+.none{height:100%;display:grid;place-content:center;text-align:center;color:var(--t2);font-size:12px;line-height:18px}
+.acc{background:var(--accent);color:#000;border-color:transparent}.acc:hover{background-color:var(--accent);opacity:.9}.acc:active{background-color:var(--accent);color:#000;opacity:.8}
+.code{font:600 44px/60px var(--big);letter-spacing:6px;text-align:center;margin:12px 0 8px}
+.dlg p{margin:0;color:var(--t2)}
+.left{height:3px;border-radius:2px;background:var(--divider);margin:0 0 6px;overflow:hidden}
+.left i{display:block;height:100%;background:var(--accent);transform-origin:left}
+.dlg footer{gap:8px}
+.tip{position:absolute;z-index:40;max-width:300px;padding:6px 9px;font-size:12px;line-height:16px;background:var(--flyout);
+  border:1px solid #ffffff12;border-radius:4px;box-shadow:0 4px 8px #00000042;pointer-events:none}
+.smoke{position:absolute;inset:0;z-index:20;background:#0000004d;display:grid;place-items:center}
+.dlg{width:460px;max-height:calc(100cqh - 24px);display:flex;flex-direction:column;background:#2b2b2b;border-radius:8px;border:1px solid #75757566;box-shadow:0 16px 32px #0006;overflow:hidden}
+.dlg .in{padding:20px 24px 12px;min-height:0;overflow-y:auto}
+.dlg h1{margin-bottom:10px}
+.row{display:grid;grid-template-columns:1fr 220px;align-items:center;min-height:44px;gap:12px}
+.dlg footer{background:var(--base);padding:16px 24px;display:flex;justify-content:flex-end;flex:none}
+.dlg footer .btn{min-width:120px}
+.sw{justify-self:end;width:40px;height:20px;border-radius:10px;border:1px solid var(--strong);background:#00000019;padding:0;position:relative}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:6px;background:var(--t2)}
+.sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked=true]::after{left:23px;background:#000}
+@container (max-height:445px){
+  main{padding:2px 36px 24px}
+  header{margin-bottom:12px}
+  .card>.route{height:58px}
+  .card>.linked{padding:11px 16px 12px}
+  .dlg .in{padding:14px 24px 8px} .dlg h1{margin-bottom:4px} .dlg footer{padding:12px 24px}
+  .row{min-height:42px}
+}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="drag pywebview-drag-region"></div>
+  <button class="gear" id="b-gear" data-tt="settings"><i class="ic">&#xE713;</i></button>
+  <button id="b-min" data-tt="minimize"><i class="ic">&#xE921;</i></button>
+  <button disabled data-tt="fixed"><i class="ic">&#xE922;</i></button>
+  <button class="x" id="b-x" data-tt="close"><i class="ic">&#xE8BB;</i></button>
+</div>
+
+<main>
+  <header>
+    <div class="sig"><i></i><i></i><i></i><i></i></div>
+    <div class="t"><h1 id="title">AudioLink</h1><div id="sub"></div></div>
+    <button class="btn" id="b-conn" data-t="disconnect" hidden></button>
+  </header>
+
+  <div class="card">
+    <section class="route">
+      <div class="pc"><i class="ic" id="i-me"></i><div><b data-t="thisPC"></b><span id="n-me"></span></div></div>
+      <button class="swap" id="b-swap" data-tt="swap"><i class="ic">&#xE8AB;</i></button>
+      <div class="pc r"><i class="ic" id="i-re"></i><div><b data-t="remotePC"></b><span id="n-re"></span></div></div>
+    </section>
+
+    <section id="peers"></section>
+
+    <section class="linked" hidden>
+      <h2><span data-t="app"></span> <i class="ic info" id="tip-app" tabindex="0">&#xE946;</i></h2>
+      <div class="pair">
+        <div class="lab a" id="la-app"></div><div class="lab c" id="lc-app"></div>
+        <button class="combo v a" id="c-app"><i class="ic">&#xE71D;</i><span></span><i class="ic chev">&#xE70D;</i></button>
+        <button class="combo v a" id="c-out"><i class="ic">&#xE7F5;</i><span></span><i class="ic chev">&#xE70D;</i></button>
+        <i class="ic arw"></i>
+        <div class="txt v c" id="tc-app"></div>
+      </div>
+    </section>
+
+    <section class="linked" hidden>
+      <h2><span data-t="mic"></span> <i class="ic info" id="tip-mic" tabindex="0">&#xE946;</i></h2>
+      <div class="pair">
+        <div class="lab a" id="la-mic"></div>
+        <button class="combo v a" id="c-mic"><i class="ic">&#xE720;</i><span></span><i class="ic chev">&#xE70D;</i></button>
+        <div class="txt v a" id="ta-mic"></div>
+        <i class="ic arw"></i>
+        <div class="txt v c" id="tc-mic"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="smoke" id="dlg" hidden>
+  <div class="dlg" role="dialog" aria-labelledby="d-t">
+    <div class="in">
+      <h1 id="d-t" data-t="settings"></h1>
+      <div class="row"><span data-t="language"></span><button class="combo" id="s-lang"><i class="ic">&#xE774;</i><span></span><i class="ic chev">&#xE70D;</i></button></div>
+      <div class="row"><span data-t="role"></span><button class="combo" id="s-role"><span></span><i class="ic chev">&#xE70D;</i></button></div>
+      <div class="row"><span data-t="ip"></span><input class="tb" id="s-ip" placeholder="192.168.1.20" spellcheck="false"></div>
+      <div class="row only-s"><span data-t="from"></span><button class="combo" id="s-loop"><span></span><i class="ic chev">&#xE70D;</i></button></div>
+      <div class="row only-r"><span data-t="buffer"></span><input class="tb" id="s-margin" type="number" min="1" max="30" step="0.5"></div>
+      <div class="row"><span id="d-a" data-t="autostart"></span><button class="sw" id="s-auto" role="switch" aria-checked="false" aria-labelledby="d-a"></button></div>
+    </div>
+    <footer><button class="btn" id="s-forget" style="margin-right:auto" data-t="forget"></button><button class="btn acc" id="s-ok" data-t="done"></button></footer>
+  </div>
+</div>
+
+<div class="smoke" id="pair" hidden>
+  <div class="dlg" role="alertdialog" aria-labelledby="p-t">
+    <div class="in">
+      <h1 id="p-t"></h1><p id="p-s"></p>
+      <div class="code" id="p-c"></div>
+      <div class="left"><i id="p-b"></i></div><p id="p-l" style="font-size:12px"></p>
+    </div>
+    <footer><button class="btn" id="p-no"></button><button class="btn acc" id="p-yes" data-t="confirm"></button></footer>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+// ---------- chữ của 4 ngôn ngữ; mặc định tiếng Anh ----------
+const TX={
+en:{"settings":"Settings","minimize":"Minimize","fixed":"Fixed window size","close":"Close and stop audio","disconnect":"Disconnect","thisPC":"This PC","remotePC":"Remote PC","swap":"Swap roles","app":"Application","mic":"Microphone","language":"Language","role":"Role of this PC","ip":"Remote PC's IP (only if scanning can't find it)","from":"Capture audio from","buffer":"Anti-crackle buffer (ms)","autostart":"Start with Windows","forget":"Forget paired PC","done":"Done","confirm":"Confirm","gamePC":"Gaming PC","streamPC":"Streaming PC","notConn":"Not connected","allAudio":"All audio","onlyPicked":"Only selected apps","noApp":"No app selected","pickDev":"Choose a device","noMic":"No microphone","roleS":"Gaming PC (send)","roleR":"Streaming PC (receive)","defOut":"Default speakers","chApp":"Choose application audio","chOut":"Choose output device","outDev":"Output device","appAudio":"Application audio","chMic":"Choose microphone","withApp":"Plays with application","noSignal":"No signal yet","none":"None","scanning":"Scanning","scanSub":"Looking for PCs running AudioLink on this network","retrying":"Retrying","connecting":"Connecting","opening":"Opening audio devices","lost":"Signal lost","lostSub":"Waiting for {0}, will reconnect automatically","connected":"Connected","ready":"Ready to send or receive audio","micOnly":"No app selected, sending microphone only","empty":"No PCs found yet.\nOpen AudioLink on the other PC, on the same network.\nIf Windows asks about the firewall, choose Allow.","paired":"Paired","connect":"Connect","wants":"{0} wants to connect","code":"Confirmation code","finishing":"Finishing","askSub":"Confirm only if the other PC shows this exact code.","waitSub":"Check that {0} shows this code, then press Confirm on that PC.","decline":"Decline","cancel":"Cancel","left":"{0} seconds left","noLive":"No apps are playing audio. Open one, or type its name below.","notOpen":"not open","addPh":"Add an app, e.g. cs2","add":"Add","tipAppS":"All audio sends everything you hear in your headphones. Or send only the apps you tick, for example without Discord. Your choice is remembered.","tipAppR":"Choose CABLE Input. In OBS, add Audio Input Capture and select CABLE Output.","tipMicS":"Your microphone is mixed in and sent to the streaming PC. Turn off \"Listen to this device\" in Windows so you do not hear yourself twice.","tipMicR":"The microphone is chosen on the gaming PC and is already mixed into this audio.","failT":"Couldn't open","failS":"The window can't reach the audio engine. Close the app and open it again.","n_save":"Couldn't save the paired PC","n_port":"Network port {0} is unavailable","n_noreply":"{0} is not responding","n_timeout":"Not confirmed within 30 seconds","n_gone":"That PC just left the network","n_deny":"{0} declined","n_busy":"{0} is busy with another PC","n_cancel":"{0} cancelled","n_late":"{0} did not confirm in time","n_bye":"{0} disconnected","e_unpaired":"Not paired with the streaming PC","e_noout":"No speakers or headphones found","e_devstop":"An audio device stopped or was unplugged","e_mic":"Looking for the microphone again","e_nodev":"{0} not found. Is VB-Audio Virtual Cable installed?","e_audio":"Audio error: {0}","e_nofilter":"This version of Windows can't capture single apps","e_applist":"Couldn't read the app list: {0}","e_app":"Couldn't capture {0}"},
+vi:{"settings":"Cài đặt","minimize":"Thu nhỏ","fixed":"Cửa sổ có kích thước cố định","close":"Đóng và ngừng truyền tiếng","disconnect":"Ngắt kết nối","thisPC":"Máy này","remotePC":"Máy kia","swap":"Đổi vai hai máy","app":"Ứng dụng","mic":"Micro","language":"Ngôn ngữ","role":"Vai trò máy này","ip":"IP máy kia (chỉ cần khi quét không thấy)","from":"Lấy âm thanh từ","buffer":"Đệm chống rách tiếng (ms)","autostart":"Mở cùng Windows","forget":"Quên máy đã ghép","done":"Xong","confirm":"Xác nhận","gamePC":"Máy chơi game","streamPC":"Máy stream","notConn":"Chưa kết nối","allAudio":"Tất cả âm thanh","onlyPicked":"Chỉ ứng dụng đã chọn","noApp":"Chưa chọn ứng dụng","pickDev":"Chọn thiết bị","noMic":"Không dùng micro","roleS":"Máy chơi game (gửi)","roleR":"Máy stream (nhận)","defOut":"Loa mặc định","chApp":"Chọn âm thanh ứng dụng","chOut":"Chọn thiết bị phát","outDev":"Thiết bị phát","appAudio":"Âm thanh ứng dụng","chMic":"Chọn micro","withApp":"Phát chung với ứng dụng","noSignal":"Chưa có tín hiệu","none":"Không có","scanning":"Đang quét","scanSub":"Tìm máy đang mở AudioLink trong cùng mạng","retrying":"Đang thử lại","connecting":"Đang kết nối","opening":"Đang mở thiết bị âm thanh","lost":"Mất tín hiệu","lostSub":"Đang chờ {0} trở lại, sẽ tự nối lại","connected":"Đã kết nối","ready":"Sẵn sàng gửi và nhận âm thanh","micOnly":"Chưa chọn ứng dụng nào, hiện chỉ gửi micro","empty":"Chưa thấy máy nào.\nMở AudioLink ở máy kia và cắm chung một mạng.\nWindows hỏi về tường lửa thì chọn cho phép.","paired":"Đã ghép","connect":"Kết nối","wants":"{0} muốn kết nối","code":"Mã xác nhận","finishing":"Đang hoàn tất","askSub":"Chỉ xác nhận khi máy kia đang hiện đúng mã này.","waitSub":"Kiểm tra {0} hiện đúng mã này rồi bấm Xác nhận ở máy đó.","decline":"Từ chối","cancel":"Huỷ","left":"Còn {0} giây","noLive":"Chưa có ứng dụng nào đang phát tiếng. Mở ứng dụng lên hoặc gõ tên bên dưới.","notOpen":"chưa mở","addPh":"Thêm ứng dụng, ví dụ cs2","add":"Thêm","tipAppS":"Tất cả: gửi mọi tiếng bạn nghe trong tai nghe. Hoặc chỉ gửi các ứng dụng bạn tick, ví dụ bỏ Discord. Lựa chọn được nhớ cho lần sau.","tipAppR":"Chọn CABLE Input. Trong OBS, thêm Audio Input Capture rồi chọn CABLE Output.","tipMicS":"Micro được trộn chung rồi gửi sang máy stream. Hãy tắt \"Listen to this device\" trong Windows để khỏi nghe lặp giọng.","tipMicR":"Micro chọn ở máy game và đã trộn sẵn trong tiếng nhận được.","failT":"Không mở được","failS":"Giao diện không nối được với phần âm thanh. Hãy đóng và mở lại app.","n_save":"Không lưu được máy đã ghép","n_port":"Không mở được cổng mạng {0}","n_noreply":"{0} không trả lời","n_timeout":"Hết 30 giây mà chưa được xác nhận","n_gone":"Máy đó vừa biến mất khỏi mạng","n_deny":"{0} đã từ chối","n_busy":"{0} đang bận với máy khác","n_cancel":"{0} đã huỷ","n_late":"{0} không xác nhận kịp","n_bye":"{0} đã ngắt kết nối","e_unpaired":"Chưa ghép với máy stream","e_noout":"Không tìm thấy loa hay tai nghe","e_devstop":"Thiết bị âm thanh đã dừng hoặc bị rút","e_mic":"Đang tìm lại micro","e_nodev":"Không thấy {0}. Đã cài VB-Audio Virtual Cable chưa?","e_audio":"Lỗi âm thanh: {0}","e_nofilter":"Windows bản này không thu riêng từng ứng dụng được","e_applist":"Không đọc được danh sách ứng dụng: {0}","e_app":"Không thu được {0}"},
+zh:{"settings":"设置","minimize":"最小化","fixed":"窗口大小固定","close":"关闭并停止传输","disconnect":"断开连接","thisPC":"本机","remotePC":"远程电脑","swap":"互换角色","app":"应用程序","mic":"麦克风","language":"语言","role":"本机角色","ip":"远程电脑 IP（仅在扫描不到时填写）","from":"音频来源","buffer":"防爆音缓冲（毫秒）","autostart":"开机自动启动","forget":"忘记已配对的电脑","done":"完成","confirm":"确认","gamePC":"游戏电脑","streamPC":"直播电脑","notConn":"未连接","allAudio":"所有声音","onlyPicked":"仅所选应用","noApp":"未选择应用","pickDev":"选择设备","noMic":"不使用麦克风","roleS":"游戏电脑（发送）","roleR":"直播电脑（接收）","defOut":"默认扬声器","chApp":"选择应用音频","chOut":"选择输出设备","outDev":"输出设备","appAudio":"应用音频","chMic":"选择麦克风","withApp":"与应用音频一起播放","noSignal":"暂无信号","none":"无","scanning":"正在扫描","scanSub":"正在查找同一网络中运行 AudioLink 的电脑","retrying":"正在重试","connecting":"正在连接","opening":"正在打开音频设备","lost":"信号中断","lostSub":"正在等待 {0} 恢复，将自动重新连接","connected":"已连接","ready":"可以发送和接收音频","micOnly":"未选择应用，目前只发送麦克风","empty":"尚未发现电脑。\n请在另一台电脑上打开 AudioLink，并连接到同一网络。\n如果 Windows 询问防火墙，请选择允许。","paired":"已配对","connect":"连接","wants":"{0} 请求连接","code":"确认码","finishing":"正在完成","askSub":"仅当另一台电脑显示相同的代码时才确认。","waitSub":"请核对 {0} 显示的代码一致，然后在那台电脑上点击“确认”。","decline":"拒绝","cancel":"取消","left":"剩余 {0} 秒","noLive":"没有应用正在播放声音。请打开应用，或在下方输入名称。","notOpen":"未打开","addPh":"添加应用，例如 cs2","add":"添加","tipAppS":"“所有声音”会发送您在耳机里听到的一切。也可以只发送勾选的应用，例如排除 Discord。选择会被记住。","tipAppR":"请选择 CABLE Input。在 OBS 中添加“音频输入采集”，并选择 CABLE Output。","tipMicS":"麦克风会混合后发送到直播电脑。请在 Windows 中关闭“侦听此设备”，以免重复听到自己的声音。","tipMicR":"麦克风在游戏电脑上选择，已混合在收到的音频中。","failT":"无法打开","failS":"界面无法连接到音频引擎。请关闭应用后重新打开。","n_save":"无法保存已配对的电脑","n_port":"网络端口 {0} 不可用","n_noreply":"{0} 没有响应","n_timeout":"30 秒内未确认","n_gone":"该电脑刚刚离开了网络","n_deny":"{0} 已拒绝","n_busy":"{0} 正在与其他电脑连接","n_cancel":"{0} 已取消","n_late":"{0} 未及时确认","n_bye":"{0} 已断开连接","e_unpaired":"尚未与直播电脑配对","e_noout":"未找到扬声器或耳机","e_devstop":"音频设备已停止或被拔出","e_mic":"正在重新查找麦克风","e_nodev":"未找到 {0}。是否已安装 VB-Audio Virtual Cable？","e_audio":"音频错误：{0}","e_nofilter":"此版本的 Windows 无法单独采集应用声音","e_applist":"无法读取应用列表：{0}","e_app":"无法采集 {0}"},
+ja:{"settings":"設定","minimize":"最小化","fixed":"ウィンドウサイズは固定です","close":"閉じて音声の送信を停止","disconnect":"切断","thisPC":"この PC","remotePC":"リモート PC","swap":"役割を入れ替え","app":"アプリケーション","mic":"マイク","language":"言語","role":"この PC の役割","ip":"リモート PC の IP（見つからない場合）","from":"音声の取得元","buffer":"音切れ防止バッファー（ミリ秒）","autostart":"Windows と同時に起動","forget":"ペアリングを解除","done":"完了","confirm":"確認","gamePC":"ゲーム用 PC","streamPC":"配信用 PC","notConn":"未接続","allAudio":"すべての音声","onlyPicked":"選択したアプリのみ","noApp":"アプリが未選択です","pickDev":"デバイスを選択","noMic":"マイクを使用しない","roleS":"ゲーム用 PC（送信）","roleR":"配信用 PC（受信）","defOut":"既定のスピーカー","chApp":"アプリの音声を選択","chOut":"出力デバイスを選択","outDev":"出力デバイス","appAudio":"アプリの音声","chMic":"マイクを選択","withApp":"アプリの音声と一緒に再生","noSignal":"信号がありません","none":"なし","scanning":"スキャン中","scanSub":"同じネットワークで AudioLink を実行中の PC を探しています","retrying":"再試行中","connecting":"接続中","opening":"オーディオデバイスを開いています","lost":"信号が途切れました","lostSub":"{0} の復帰を待っています。自動で再接続します","connected":"接続済み","ready":"音声を送受信できます","micOnly":"アプリが未選択のため、マイクのみ送信中です","empty":"PC が見つかりません。\nもう一方の PC で AudioLink を開き、同じネットワークに接続してください。\nファイアウォールの確認が表示されたら許可してください。","paired":"ペアリング済み","connect":"接続","wants":"{0} が接続を求めています","code":"確認コード","finishing":"完了処理中","askSub":"もう一方の PC に同じコードが表示されている場合のみ確認してください。","waitSub":"{0} に同じコードが表示されていることを確かめ、その PC で「確認」を押してください。","decline":"拒否","cancel":"キャンセル","left":"残り {0} 秒","noLive":"音声を再生中のアプリがありません。アプリを開くか、下に名前を入力してください。","notOpen":"未起動","addPh":"アプリを追加（例: cs2）","add":"追加","tipAppS":"「すべての音声」はヘッドホンで聞こえる音をすべて送信します。Discord を除くなど、選んだアプリだけを送ることもできます。選択は保存されます。","tipAppR":"CABLE Input を選択してください。OBS では「音声入力キャプチャ」を追加し、CABLE Output を選びます。","tipMicS":"マイクはミックスされて配信用 PC に送られます。自分の声が二重に聞こえないよう、Windows の「このデバイスを聴く」をオフにしてください。","tipMicR":"マイクはゲーム用 PC で選択され、受信した音声にミックス済みです。","failT":"開けませんでした","failS":"画面が音声エンジンに接続できません。アプリを閉じて開き直してください。","n_save":"ペアリング情報を保存できませんでした","n_port":"ネットワークポート {0} を使用できません","n_noreply":"{0} が応答しません","n_timeout":"30 秒以内に確認されませんでした","n_gone":"その PC はネットワークから外れました","n_deny":"{0} が拒否しました","n_busy":"{0} は別の PC と接続中です","n_cancel":"{0} がキャンセルしました","n_late":"{0} の確認が間に合いませんでした","n_bye":"{0} が切断しました","e_unpaired":"配信用 PC とペアリングされていません","e_noout":"スピーカーまたはヘッドホンが見つかりません","e_devstop":"オーディオデバイスが停止したか、取り外されました","e_mic":"マイクを再検索しています","e_nodev":"{0} が見つかりません。VB-Audio Virtual Cable はインストール済みですか？","e_audio":"音声エラー: {0}","e_nofilter":"この Windows ではアプリごとの音声取得ができません","e_applist":"アプリ一覧を読み取れません: {0}","e_app":"{0} の音声を取得できません"}
+};
+const LANGS=[['en','English'],['vi','Tiếng Việt'],['zh','简体中文'],['ja','日本語']];
+const t=(k,a)=>((TX[C.lang]||TX.en)[k]||k).replace('{0}',()=>a??'');
+const msg=m=>Array.isArray(m)?t(m[0],m[1]):String(m||'');          // thông báo [mã, tên] từ Python
+const far=v=>({'@all':t('allAudio'),'@none':t('none'),'@off':t('noMic')})[v]||v;
+function applyLang(){
+  if(!TX[C.lang])C.lang='en';
+  document.documentElement.lang=C.lang==='zh'?'zh-CN':C.lang;
+  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
+  document.querySelectorAll('[data-tt]').forEach(e=>e.title=t(e.dataset.tt));
+}
+const hasApi=()=>!!(window.pywebview&&window.pywebview.api&&window.pywebview.api.get_config);
+function apiReady(){return new Promise((ok,no)=>{
+  if(hasApi())return ok();
+  const w=setTimeout(()=>hasApi()?ok():no(),10000);
+  addEventListener('pywebviewready',()=>{clearTimeout(w);ok()},{once:true});
+})}
+async function PY(fn,...a){try{return await window.pywebview.api[fn](...a)}catch(e){console.warn(fn,e);return null}}
+
+let C={lang:'en',role:'sender',ip:'',loop:'',mic:'',out:'',margin:2,source:'all',apps:'',autostart:false,host:'',local_ip:''};
+let DEV={outs:[],ins:[]},on=false,ST=null,ready=false;
+const shown={};
+function set(id,v){if(shown[id]!==v){shown[id]=v;$(id).textContent=v;$(id).title=v}}
+const picked=()=>C.apps.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+const nice=n=>n.replace(/\.exe$/,'');
+const sender=()=>C.role==='sender';
+
+// ---------- ô chọn kiểu WinUI: danh sách đè lên ô, luôn nằm gọn trong cửa sổ ----------
+let fly=null;
+function closeFly(){if(fly){fly.remove();fly=null}}
+function openFly(anchor,fill){
+  closeFly();
+  fly=document.createElement('div');fly.className='fly';
+  fly.onpointerdown=e=>e.stopPropagation();
+  document.body.append(fly);fill(fly);place(anchor);
+}
+function place(anchor){
+  const b=document.body.getBoundingClientRect(),r=anchor.getBoundingClientRect(),w=Math.max(r.width+8,anchor.id==='c-app'?280:0);
+  fly.style.width=w+'px';fly.style.maxHeight=(b.height-48)+'px';
+  fly.style.left=Math.min(r.left-b.left-4,b.width-w-8)+'px';
+  fly.style.top=Math.max(40,Math.min(r.top-b.top-4,b.height-fly.offsetHeight-8))+'px';
+}
+addEventListener('pointerdown',closeFly);
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(fly)closeFly();else if(!$('dlg').hidden)closeDlg()}});
+function item(text,sel,click){
+  const o=document.createElement('button');o.className='it'+(sel?' on':'');
+  const s=document.createElement('span');s.textContent=text;o.append(s);o.onclick=click;return o;
+}
+function combo(id,opts,get,put){
+  $(id).onclick=()=>openFly($(id),f=>{
+    const l=document.createElement('div');l.className='list';f.append(l);
+    opts().forEach(([v,n])=>l.append(item(n,v===get(),()=>{closeFly();put(v)})));
+  });
+}
+const label=(id,v)=>{const s=$(id).querySelector('span');if(s.textContent!==v){s.textContent=v;$(id).title=v}};
+
+// ---------- danh sách ứng dụng: MỘT khối, tick chọn nhiều ----------
+async function openApps(){
+  const live=((await PY('list_apps'))||{}).playing||[];
+  const names=[...new Set([...picked(),...live])];
+  openFly($('c-app'),f=>{
+    const draw=()=>{
+      const top=f.querySelector('.list')?.scrollTop||0;f.textContent='';
+      const custom=C.source==='custom';
+      f.append(item(t('allAudio'),!custom,()=>{C.source='all';closeFly();commit()}),
+               item(t('onlyPicked'),custom,()=>{C.source='custom';draw();commit()}));
+      if(custom){
+        const sep=document.createElement('div');sep.className='sep';
+        const l=document.createElement('div');l.className='list';f.append(sep,l);
+        if(!names.length){const e=document.createElement('div');e.className='empty';e.textContent=t('noLive');l.append(e)}
+        names.forEach(n=>{
+          const o=item(nice(n),false,()=>{
+            const p=picked();C.apps=(p.includes(n)?p.filter(x=>x!==n):[...p,n]).join(', ');draw();commit();
+          });
+          o.setAttribute('role','checkbox');o.setAttribute('aria-checked',picked().includes(n));
+          const c=document.createElement('i');c.className='ic chk';c.textContent='\uE73E';o.prepend(c);
+          if(!live.includes(n)){const s=document.createElement('small');s.textContent=t('notOpen');o.append(s)}
+          l.append(o);
+        });
+        const a=document.createElement('form');a.className='add';
+        const i=document.createElement('input');i.className='tb';i.placeholder=t('addPh');i.spellcheck=false;
+        const b=document.createElement('button');b.className='btn';b.textContent=t('add');a.append(i,b);
+        a.onsubmit=e=>{e.preventDefault();let v=i.value.trim().toLowerCase().replace(/,/g,'');if(!v)return;
+          if(!v.endsWith('.exe'))v+='.exe';if(!names.includes(v))names.push(v);
+          if(!picked().includes(v))C.apps=[...picked(),v].join(', ');draw();commit()};
+        f.append(a);l.scrollTop=top;
+      }
+      place($('c-app'));
+    };draw();
+  });
+}
+
+// ---------- vẽ ----------
+function draw(){
+  const s=sender(),rm=(ST&&ST.remote)||null,L=(ST&&ST.link)||{peers:[]};
+  document.querySelectorAll('.arw').forEach(a=>a.textContent=s?'\uE72A':'\uE72B');
+  $('i-me').textContent=s?'\uE7FC':'\uEC15';$('i-re').textContent=s?'\uEC15':'\uE7FC';
+  set('n-me',C.host||(s?t('gamePC'):t('streamPC')));
+  set('n-re',on?L.peer.host:t('notConn'));
+  $('c-app').hidden=$('c-mic').hidden=!s;$('c-out').hidden=$('ta-mic').hidden=s;
+  document.querySelectorAll('.only-s').forEach(e=>e.hidden=!s);document.querySelectorAll('.only-r').forEach(e=>e.hidden=s);
+  const p=picked();
+  label('c-app',C.source!=='custom'?t('allAudio'):p.length?p.map(nice).join(', '):t('noApp'));
+  label('c-out',C.out||t('pickDev'));label('c-mic',C.mic||t('noMic'));
+  label('s-lang',LANGS.find(x=>x[0]===C.lang)[1]);label('s-role',s?t('roleS'):t('roleR'));label('s-loop',C.loop||t('defOut'));
+  set('la-app',s?t('chApp'):t('chOut'));
+  set('lc-app',s?t('outDev'):t('appAudio'));
+  set('la-mic',s?t('chMic'):t('withApp'));
+  const sig=k=>on&&rm?far(rm[k]||''):t('noSignal');
+  set('tc-app',sig(s?'out':'app'));
+  set('tc-mic',sig(s?'out':'mic'));
+  set('ta-mic',C.out||'');
+  let h=t('scanning'),b=msg(L.note)||t('scanSub'),live=false;
+  if(on){
+    if(ST.message){h=t('retrying');b=msg(ST.message)}
+    else if(!ST.connected){h=t('connecting');b=t('opening')}
+    else if(!rm){h=t('lost');b=t('lostSub',L.peer.host)}
+    else{h=t('connected');live=true;b=t('ready');
+      if(ST.app_error)b=msg(ST.app_error);
+      else if(s&&C.source==='custom'&&!p.length)b=t('micOnly')}
+  }
+  set('title',h);set('sub',b);
+  document.body.classList.toggle('live',live);document.body.classList.toggle('scan',!on);
+  document.querySelectorAll('.linked').forEach(e=>e.hidden=!on);
+  $('peers').hidden=on;$('b-conn').hidden=!on;
+  if(!on)drawPeers(L);
+  drawPair(L.pair);
+}
+function drawPeers(L){
+  const k=JSON.stringify([C.lang,L.peers,L.busy]);if(shown.peers===k)return;shown.peers=k;
+  const box=$('peers');box.textContent='';
+  if(!L.peers.length){const d=document.createElement('div');d.className='none';
+    d.innerText=t('empty');box.append(d);return}
+  L.peers.forEach(x=>{
+    const r=document.createElement('div');r.className='peer';
+    const i=document.createElement('i');i.className='ic';i.textContent='\uE7F4';
+    const d=document.createElement('div'),n=document.createElement('b'),a=document.createElement('span');
+    n.textContent=x.host;a.textContent=x.ip+(x.paired?' · '+t('paired'):'');d.append(n,a);
+    const c=document.createElement('button');c.className='btn';c.disabled=!!L.busy;
+    c.textContent=L.busy===x.id?t('connecting'):t('connect');c.onclick=()=>PY('connect',x.id).then(refresh);
+    r.append(i,d,c);box.append(r);
+  });
+}
+// ---------- hộp mã: hai máy hiện cùng một mã, đếm ngược 30 giây ----------
+let P=null,ptimer=null;
+function drawPair(p){
+  if(!p){P=null;clearInterval(ptimer);ptimer=null;$('pair').hidden=true;return}
+  const fresh=!P||P.sid!==p.sid;P={...p,end:performance.now()+p.left*1000};
+  if(fresh){closeFly();$('dlg').hidden=true}
+  set('p-t',p.ask?t('wants',p.host):t('code'));
+  set('p-s',p.sent?t('finishing'):p.ask?t('askSub'):t('waitSub',p.host));
+  set('p-c',p.code.slice(0,3)+' '+p.code.slice(3));
+  $('p-yes').hidden=!p.ask;$('p-yes').disabled=$('p-no').disabled=p.sent;$('p-no').textContent=p.ask?t('decline'):t('cancel');
+  $('pair').hidden=false;tick();
+  if(!ptimer)ptimer=setInterval(tick,1000);
+}
+function tick(){if(!P)return;const s=Math.max(0,Math.round((P.end-performance.now())/1000));
+  set('p-l',t('left',s));$('p-b').style.transform=`scaleX(${s/30})`}
+
+// Chỉ hỏi trạng thái, không vẽ gì nếu không đổi. Đang chơi game: 5 giây/lần. Bị ẩn: dừng hẳn.
+let timer=null;
+async function refresh(){
+  clearTimeout(timer);
+  if(!ready)return;
+  const s=await PY('get_state');
+  if(s){ST=s;C.role=s.role;on=!!s.link.peer;draw()}
+  clearTimeout(timer);
+  if(!document.hidden)timer=setTimeout(refresh,document.hasFocus()?1000:5000);
+}
+['focus','blur'].forEach(e=>addEventListener(e,()=>{document.body.classList.toggle('idle',e==='blur');refresh()}));
+document.addEventListener('visibilitychange',()=>{refresh();if(ready&&!document.hidden)fit()});
+
+let queue=Promise.resolve();
+function commit(){          // lưu ngay và áp dụng luôn, không cần kết nối lại bằng tay
+  draw();const snap={...C};
+  queue=queue.then(()=>PY('apply',snap)).then(refresh);
+}
+function openDlg(){closeFly();$('s-ip').value=C.ip;$('s-margin').value=C.margin;$('s-auto').setAttribute('aria-checked',!!C.autostart);$('dlg').hidden=false}
+function closeDlg(){closeFly();$('dlg').hidden=true;C.ip=$('s-ip').value.trim();C.margin=Math.min(30,Math.max(1,parseFloat($('s-margin').value)||2));commit()}
+
+const TIPS={'tip-app':()=>t(sender()?'tipAppS':'tipAppR'),'tip-mic':()=>t(sender()?'tipMicS':'tipMicR')};
+let tip=null;
+for(const id in TIPS){
+  const show=()=>{hide();tip=document.createElement('div');tip.className='tip';tip.textContent=TIPS[id]();document.body.append(tip);
+    const b=document.body.getBoundingClientRect(),r=$(id).getBoundingClientRect();tip.style.left=(r.left-b.left)+'px';const y=r.top-b.top,up=y-tip.offsetHeight-6;tip.style.top=(up<8?y+22:up)+'px'};
+  const hide=()=>{if(tip){tip.remove();tip=null}};
+  $(id).onmouseenter=show;$(id).onmouseleave=hide;$(id).onfocus=show;$(id).onblur=hide;
+}
+
+async function init(){
+  DEV=await PY('get_devices')||DEV;C=Object.assign(C,await PY('get_config')||{});applyLang();
+  if(C.accent){document.documentElement.style.setProperty('--accent',C.accent[0]);document.documentElement.style.setProperty('--accent-text',C.accent[1])}
+  const full=(l,v)=>v&&(l.find(x=>x.toLowerCase().includes(v.toLowerCase()))||v);   // chưa cắm thì vẫn giữ tên đã nhớ
+  C.mic=full(DEV.ins,C.mic);C.out=full(DEV.outs,C.out);C.loop=full(DEV.outs,C.loop);
+  const same=l=>l.map(x=>[x,x]);
+  combo('c-mic',()=>[['',t('noMic')],...same(DEV.ins)],()=>C.mic,v=>{C.mic=v;commit()});
+  combo('c-out',()=>same(DEV.outs),()=>C.out,v=>{C.out=v;commit()});
+  combo('s-loop',()=>[['',t('defOut')],...same(DEV.outs)],()=>C.loop,v=>{C.loop=v;draw()});
+  const role=v=>{C.role=v;draw();PY('set_role',v).then(refresh)};
+  combo('s-role',()=>[['sender',t('roleS')],['receiver',t('roleR')]],()=>C.role,role);
+  combo('s-lang',()=>LANGS,()=>C.lang,v=>{C.lang=v;C.ip=$('s-ip').value.trim();applyLang();commit()});
+  $('c-app').onclick=openApps;$('b-conn').onclick=()=>PY('disconnect').then(refresh);
+  $('p-no').onclick=()=>(P&&P.ask?PY('confirm',P.sid,false):PY('cancel')).then(refresh);$('p-yes').onclick=()=>P&&PY('confirm',P.sid,true).then(refresh);
+  $('s-forget').onclick=()=>PY('forget').then(refresh);$('b-gear').onclick=openDlg;$('s-ok').onclick=closeDlg;
+  $('b-swap').onclick=()=>role(sender()?'receiver':'sender');
+  $('s-auto').onclick=async()=>{const r=await PY('set_autostart',!C.autostart);C.autostart=!!(r&&r.autostart);$('s-auto').setAttribute('aria-checked',C.autostart)};
+  ready=true;draw();refresh();fit();
+}
+// Bù phần khung ẩn của Windows để cửa sổ đúng cỡ. Không bù được thì bố cục vẫn tự co vừa.
+let fitted=false;
+async function fit(){
+  for(let i=0;i<4&&!fitted;i++){
+    const r=await PY('fit',innerWidth,innerHeight);if(!r)return;
+    fitted=r.done;if(!fitted)await new Promise(ok=>setTimeout(ok,250));
+  }
+}
+$('b-min').onclick=()=>PY('minimize');$('b-x').onclick=()=>PY('close');
+applyLang();
+apiReady().then(init).catch(()=>{draw();set('title',t('failT'));set('sub',t('failS'))});
+</script>
+</body>
+</html>

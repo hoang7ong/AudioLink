@@ -1,0 +1,11 @@
+# Riêng của từng máy: khoá ghép máy, cấu hình, nhật ký
+may-da-ghep.json*
+audiolink.ini
+*.log
+# Sinh ra khi chạy / đóng gói
+__pycache__/
+AudioLink.lnk
+build/
+dist/
+Output/
+build-log.txt

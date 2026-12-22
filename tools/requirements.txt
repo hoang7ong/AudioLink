@@ -1,0 +1,5 @@
+pywebview
+PyAudioWPatch
+numpy
+pycaw
+comtypes

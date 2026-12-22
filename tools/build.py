@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""Tạo bộ cài AudioLink-Setup.exe. TAO-INSTALLER.bat và GitHub Actions cùng chạy file này.
+
+Mọi chi tiết ghi vào build-log.txt. Chữ in ra màn hình không dấu để cmd nào cũng hiện đúng.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG = os.path.join(ROOT, "build-log.txt")
+EXE = os.path.join(ROOT, "dist", "AudioLink.exe")
+SETUP = os.path.join(ROOT, "Output", "AudioLink-Setup.exe")
+SPARE = "3.13"                    # bản Python dự phòng nếu bản đang có quá mới cho PyInstaller
+CI = bool(os.environ.get("GITHUB_ACTIONS"))
+
+
+class Fail(Exception):
+    pass
+
+
+def say(text):
+    print(text, flush=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
+def run(cmd, timeout=None):
+    """Chạy lệnh, ghi hết đầu ra vào log. Trả về mã thoát."""
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write("\n> %s\n" % " ".join(cmd))
+        f.flush()
+        try:
+            return subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, timeout=timeout).returncode
+        except (OSError, subprocess.TimeoutExpired) as e:
+            f.write("%r\n" % e)
+            return 1
+
+
+def tail(n=15):
+    with open(LOG, encoding="utf-8", errors="replace") as f:
+        return "".join(f.readlines()[-n:])
+
+
+def build_exe():
+    say("[1/3] Cai thu vien (lan dau mat vai phut)...")
+    if run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+            "-r", os.path.join("tools", "requirements.txt"), "pyinstaller"]):
+        raise Fail("Cai thu vien that bai")
+
+    say("[2/3] Dong goi AudioLink.exe (1-3 phut)...")
+    if os.path.exists(EXE):
+        try:
+            os.remove(EXE)
+        except OSError:
+            raise Fail("AudioLink.exe dang chay. Tat app roi thu lai")
+    # gọi qua "python -m" vì lệnh pyinstaller thường không có trong PATH
+    if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noconsole",
+            "--name", "AudioLink", "--specpath", "build",
+            "--icon", os.path.join(ROOT, "audiolink.ico"),
+            "--add-data", os.path.join(ROOT, "ui.html") + os.pathsep + ".",
+            "--add-data", os.path.join(ROOT, "audiolink.ico") + os.pathsep + ".",
+            "--collect-all", "pyaudiowpatch", "--collect-all", "webview",
+            "--hidden-import", "audiolink", "--hidden-import", "proc_capture", "--hidden-import", "link",
+            "AudioLink.pyw"]) or not os.path.exists(EXE):
+        raise Fail("Dong goi AudioLink.exe that bai")
+    return selftest()
+
+
+def selftest():
+    """Mở thử file exe ở chế độ tự kiểm tra: đủ thư viện, giao diện, icon chưa."""
+    out = os.path.join(ROOT, "build", "selftest.txt")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.exists(out):
+        os.remove(out)
+    run([EXE, "--selftest", out], timeout=180)
+    text = "khong co ket qua"
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            text = f.read().strip()
+    if text == "OK":
+        say("      Tu kiem tra AudioLink.exe: OK")
+        return True
+    say("[!] CANH BAO: AudioLink.exe chua qua duoc buoc tu kiem tra:\n" + text)
+    if CI:
+        print("::warning::Self-test: " + text.splitlines()[-1])
+    return False
+
+
+def find_iscc():
+    found = shutil.which("iscc")
+    if found:
+        return found
+    for var, sub in (("ProgramFiles(x86)", ""), ("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")):
+        base = os.environ.get(var)
+        for name in ("Inno Setup 6", "Inno Setup 7"):
+            path = os.path.join(base or "", sub, name, "ISCC.exe")
+            if base and os.path.exists(path):
+                return path
+    return None
+
+
+def build_setup():
+    say("[3/3] Tao bo cai...")
+    iscc = find_iscc()
+    if not iscc:
+        say("      Chua co Inno Setup, dang tu cai. Windows hoi thi bam Yes...")
+        if CI:
+            run(["choco", "install", "innosetup", "-y", "--no-progress"])
+        else:
+            run(["winget", "install", "-e", "--id", "JRSoftware.InnoSetup", "--silent",
+                 "--accept-package-agreements", "--accept-source-agreements"])
+        iscc = find_iscc()
+    if not iscc:
+        raise Fail("Khong tu cai duoc Inno Setup. Tai o jrsoftware.org/isdl.php roi chay lai.\n"
+                   "    Trong luc do co the dung luon file dist\\AudioLink.exe")
+    if os.path.exists(SETUP):
+        os.remove(SETUP)
+    if run([iscc, os.path.join("tools", "installer.iss")]) or not os.path.exists(SETUP):
+        raise Fail("Inno Setup bao loi")
+
+
+def main():
+    sys.stdout.reconfigure(errors="replace")      # cmd cũ không in được chữ có dấu
+    spare = "--spare" in sys.argv
+    if not spare:
+        open(LOG, "w", encoding="utf-8").close()
+    say("Python %s" % sys.version.split()[0])
+    try:
+        good = False
+        try:
+            good = build_exe()
+        except Fail as e:
+            if spare or CI or "dang chay" in str(e):
+                raise
+            say("[!] %s" % e)
+        if not good and not spare and not CI and sys.version_info[:2] != tuple(map(int, SPARE.split("."))):
+            # Python quá mới thường là lý do: tự cài thêm bản dự phòng, không đụng bản đang dùng
+            say("    Thu lai bang Python %s..." % SPARE)
+            run(["py", "install", SPARE])
+            if run(["py", "-" + SPARE, "--version"]) == 0:
+                return subprocess.run(["py", "-" + SPARE, os.path.abspath(__file__), "--spare"], cwd=ROOT).returncode
+        if not os.path.exists(EXE):
+            raise Fail("Khong tao duoc AudioLink.exe")
+        build_setup()
+    except Fail as e:
+        print("\n----- cuoi build-log.txt -----\n" + tail().encode("ascii", "replace").decode())
+        say("\n[X] %s" % e)
+        return 1
+    say("\nXONG: Output\\AudioLink-Setup.exe" + ("" if good else "  (co canh bao, xem o tren)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
