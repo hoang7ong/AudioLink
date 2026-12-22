@@ -37,6 +37,7 @@ You only pair once.
 | Problem | Try this |
 |---|---|
 | The other PC doesn't show up | Use the same network on both PCs, set it to **Private**, and allow AudioLink through the firewall (UDP 50554 and 50555). You can also enter the other PC's IP in settings. |
+| CABLE Input is missing | Extract the VB-Cable zip, run `VBCABLE_Setup_x64.exe` as administrator, then restart the streaming PC. |
 | Crackling | On the streaming PC, raise **Anti-crackle buffer** to 4 or 5 ms. |
 | You hear yourself twice | In Windows, turn off **Listen to this device** for your microphone. |
 

@@ -271,12 +271,16 @@ function item(text,sel,click){
   const o=document.createElement('button');o.className='it'+(sel?' on':'');
   const s=document.createElement('span');s.textContent=text;o.append(s);o.onclick=click;return o;
 }
-function combo(id,opts,get,put){
-  $(id).onclick=()=>openFly($(id),f=>{
-    const l=document.createElement('div');l.className='list';f.append(l);
-    opts().forEach(([v,n])=>l.append(item(n,v===get(),()=>{closeFly();put(v)})));
-  });
+function combo(id,opts,get,put,before){
+  $(id).onclick=async()=>{
+    if(before)await before();
+    openFly($(id),f=>{
+      const l=document.createElement('div');l.className='list';f.append(l);
+      opts().forEach(([v,n])=>l.append(item(n,v===get(),()=>{closeFly();put(v)})));
+    });
+  };
 }
+const rescan=async()=>{DEV=await PY('get_devices')||DEV};      // vừa cài CABLE hay cắm mic là thấy ngay
 const label=(id,v)=>{const s=$(id).querySelector('span');if(s.textContent!==v){s.textContent=v;$(id).title=v}};
 
 // ---------- danh sách ứng dụng: MỘT khối, tick chọn nhiều ----------
@@ -418,9 +422,9 @@ async function init(){
   const full=(l,v)=>v&&(l.find(x=>x.toLowerCase().includes(v.toLowerCase()))||v);   // chưa cắm thì vẫn giữ tên đã nhớ
   C.mic=full(DEV.ins,C.mic);C.out=full(DEV.outs,C.out);C.loop=full(DEV.outs,C.loop);
   const same=l=>l.map(x=>[x,x]);
-  combo('c-mic',()=>[['',t('noMic')],...same(DEV.ins)],()=>C.mic,v=>{C.mic=v;commit()});
-  combo('c-out',()=>same(DEV.outs),()=>C.out,v=>{C.out=v;commit()});
-  combo('s-loop',()=>[['',t('defOut')],...same(DEV.outs)],()=>C.loop,v=>{C.loop=v;draw()});
+  combo('c-mic',()=>[['',t('noMic')],...same(DEV.ins)],()=>C.mic,v=>{C.mic=v;commit()},rescan);
+  combo('c-out',()=>same(DEV.outs),()=>C.out,v=>{C.out=v;commit()},rescan);
+  combo('s-loop',()=>[['',t('defOut')],...same(DEV.outs)],()=>C.loop,v=>{C.loop=v;draw()},rescan);
   const role=v=>{C.role=v;draw();PY('set_role',v).then(refresh)};
   combo('s-role',()=>[['sender',t('roleS')],['receiver',t('roleR')]],()=>C.role,role);
   combo('s-lang',()=>LANGS,()=>C.lang,v=>{C.lang=v;C.ip=$('s-ip').value.trim();applyLang();commit()});

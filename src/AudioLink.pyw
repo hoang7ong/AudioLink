@@ -146,15 +146,25 @@ class Api:
                     host=self._link.host, accent=windows_accent())
 
     def get_devices(self):
-        if self._devices is None and A.pyaudio is not None:
+        """Đọc lại mỗi lần gọi, để thiết bị vừa cài hay vừa cắm hiện ra ngay."""
+        found = None
+        if self._running():                   # PortAudio đang chạy thì giữ danh sách cũ: hỏi thẳng Windows
+            try:
+                import proc_capture
+                found = proc_capture.list_devices()
+            except Exception as e:            # noqa: BLE001
+                self._log.warning("Không đọc lại được danh sách thiết bị: %s", e)
+        elif A.pyaudio is not None:
             p = A.pyaudio.PyAudio()
             try:
                 devs = [d for d in A.wasapi_devices(p)[1]
                         if not d.get("isLoopbackDevice") and "[loopback]" not in d["name"].lower()]
             finally:
                 p.terminate()
-            self._devices = {"outs": [d["name"] for d in devs if d["maxOutputChannels"] > 0],
-                             "ins": [d["name"] for d in devs if d["maxInputChannels"] > 0]}
+            found = {"outs": [d["name"] for d in devs if d["maxOutputChannels"] > 0],
+                     "ins": [d["name"] for d in devs if d["maxInputChannels"] > 0]}
+        if found:
+            self._devices = found
         return self._devices or {"outs": [], "ins": []}
 
     def list_apps(self):

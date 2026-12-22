@@ -91,6 +91,18 @@ def list_audio_apps():
         return []
 
 
+def list_devices():
+    """Loa và micro đang bật, hỏi thẳng Windows."""
+    import comtypes
+    comtypes.CoInitialize()
+    from pycaw.pycaw import AudioUtilities
+    out = {"outs": [], "ins": []}
+    for d in AudioUtilities.GetAllDevices():
+        if getattr(d.state, "value", d.state) == 1 and d.FriendlyName:      # 1 = đang bật
+            out["ins" if d.id.startswith("{0.0.1.") else "outs"].append(d.FriendlyName)
+    return out
+
+
 def available():
     try:
         return sys.getwindowsversion().build >= 19041

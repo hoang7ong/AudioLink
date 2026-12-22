@@ -41,6 +41,12 @@ app, AudioLink báo lỗi chứ không tự chuyển sang gửi tất cả.
 3. Tắt tiếng của capture card trong Audio Mixer để khỏi chồng hai đường tiếng.
 4. Tiếng lệch hình thì chỉnh **Sync Offset** của CABLE Output.
 
+## Không thấy CABLE Input
+
+Bấm `Win + R`, gõ `mmsys.cpl`, xem tab **Playback** của máy stream. Không có **CABLE Input**: giải nén
+file VB-Cable ra thư mục, chuột phải `VBCABLE_Setup_x64.exe` → **Run as administrator**, rồi khởi động
+lại máy. Có nhưng bị mờ: chuột phải → **Enable**.
+
 ## Khác
 
 - Nút ✕ tắt app và ngừng truyền. Muốn chạy ngầm thì bấm thu nhỏ.
