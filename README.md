@@ -27,6 +27,10 @@ You only pair once.
 
 Closing the window keeps AudioLink running in the system tray. To quit, right-click the tray icon and choose **Exit**.
 
+## Updates
+
+When the window is open, AudioLink checks for a new version. Press **Update available** to install it, or keep the version you have. It never checks or notifies you while it is hidden in the tray.
+
 ## Set up OBS
 
 1. Set **Settings → Audio → Sample Rate** to 48 kHz.

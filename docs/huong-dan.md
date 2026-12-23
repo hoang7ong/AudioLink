@@ -52,6 +52,12 @@ lại máy. Có nhưng bị mờ: chuột phải → **Enable**.
 AudioLink chỉ dùng API âm thanh có sẵn của Windows: không chèn mã, không móc vào game, không đọc bộ nhớ
 game, không cài driver. VB-Cable là driver, chỉ cài trên máy stream, đừng cài trên máy chơi game.
 
+## Cập nhật
+
+Khi cửa sổ đang mở, app tự xem có bản mới không. Bấm **Có bản mới** → **Cập nhật** là app tự tải, cài và mở
+lại; hoặc chọn **Giữ bản hiện tại**. Đang ẩn thì app không kiểm tra và không báo gì. Xem số bản hoặc kiểm tra
+bằng tay: ⚙ → **Kiểm tra bản mới**.
+
 ## Khác
 
 - Nút ✕ chỉ ẩn cửa sổ, tiếng vẫn truyền. Tắt hẳn: chuột phải vào biểu tượng AudioLink cạnh đồng hồ

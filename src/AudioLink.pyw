@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AudioLink.pyw — cửa sổ app. Giao diện: ui.html · âm thanh: audiolink.py ·
+AudioLink.pyw — cửa sổ app. Giao diện: ui.html · âm thanh: audiolink.py · cập nhật: updater.py ·
 tìm và ghép máy: link.py · thu theo ứng dụng: proc_capture.py
 """
 
@@ -12,6 +12,7 @@ import threading
 
 import audiolink as A
 import link as L
+import updater
 
 APP_DIR = A._app_dir()                       # nơi lưu cấu hình, máy đã ghép, nhật ký
 INI = os.path.join(APP_DIR, "audiolink.ini")
@@ -19,6 +20,11 @@ PAIRED = os.path.join(APP_DIR, "may-da-ghep.json")
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 HTML = os.path.join(HERE, "ui.html")
 ICON = os.path.join(HERE, "audiolink.ico")
+try:
+    with open(os.path.join(HERE, "app-version.txt"), encoding="ascii") as _f:
+        VERSION = _f.read().strip()          # tools/build.py ghi vào khi đóng gói
+except OSError:
+    VERSION = ""
 APP_ID = "Long.AudioLink"                    # để thanh tác vụ không gộp vào Python
 WIN_W, WIN_H = 640, 448                      # phần nhìn thấy của giao diện
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -85,6 +91,7 @@ FIELDS = {
     "source": ("sender", "audio_source", "all"), "apps": ("sender", "app_list", ""),
     "out": ("receiver", "output_device_name", "CABLE Input"), "margin": ("receiver", "jitter_margin_ms", "2"),
     "tray_tip": ("DEFAULT", "tray_tip_shown", ""),
+    "skip": ("DEFAULT", "skip_version", ""),
 }
 NEEDS_RESTART = {"sender": ("loop", "mic", "source"), "receiver": ("out", "margin")}
 
@@ -137,6 +144,9 @@ class Tray:
     def tell(self, text):
         self._icon.ShowBalloonTip(5000, "AudioLink", text, self._info)
 
+    def show(self, on):
+        self._icon.Visible = on
+
     def remove(self):
         self._icon.Visible = False           # không thì icon ma còn lại tới khi rê chuột qua
         self._icon.Dispose()
@@ -154,6 +164,8 @@ class Api:
         self._ask = None
         self._tray = None
         self._quitting = False
+        self._up = updater.Updater(VERSION, APP_DIR, self._log,
+                                   before=lambda: self._tray_visible(False), failed=lambda: self._tray_visible(True))
         self._push = threading.Event()
         self._cfg = self._load()
         if self._cfg["role"] not in ("sender", "receiver"):     # lần đầu: máy có CABLE thường là máy stream
@@ -238,7 +250,7 @@ class Api:
         """Lưu và áp dụng ngay. Đổi danh sách app không làm ngắt tiếng."""
         with self._lock:
             old = dict(self._cfg)
-            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip")})
+            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip", "skip")})
             self._save()
             A.APP_LIST = self._cfg["apps"]
             if self._running() and any(old[k] != self._cfg[k] for k in NEEDS_RESTART[self._cfg["role"]]):
@@ -250,6 +262,33 @@ class Api:
             self._cfg["role"] = role
             self._save()
             self._link.cmd("rejoin")          # đang nối thì máy kia đổi vai theo
+
+    # ---- cập nhật ----
+    def _looking(self):
+        """Cửa sổ có đang mở trước mắt người dùng không. Đang ẩn hay thu nhỏ thì không hỏi gì cả."""
+        form = self._window.native
+        return bool(form.Visible) and "Minimized" not in str(form.WindowState)
+
+    def _update_state(self, state):
+        return dict(state, skipped=bool(state["version"]) and state["version"] == self._cfg["skip"])
+
+    def check_update(self, force=False):
+        return self._update_state(self._up.check(bool(force)) if self._looking() else self._up.state())
+
+    def get_update(self):
+        return self._update_state(self._up.state())
+
+    def start_update(self):
+        return self._update_state(self._up.start())
+
+    def cancel_update(self):
+        self._up.cancel()
+
+    def skip_update(self, version):
+        """Giữ bản hiện tại: không nhắc lại bản này nữa, bản sau vẫn nhắc."""
+        self._cfg["skip"] = str(version)[:20]
+        self._save()
+        return self.get_update()
 
     # ---- kết nối ----
     def connect(self, pid):
@@ -362,6 +401,14 @@ class Api:
             self._cfg["tray_tip"] = "1"
             self._save()
             self._on_ui(lambda: self._tray.tell(TRAY.get(self._cfg["lang"], TRAY["en"])[2]))
+
+    def _tray_visible(self, on):
+        """Bộ cài tắt ngang app: giấu biểu tượng trước để không còn icon ma."""
+        try:
+            if self._tray is not None:
+                self._on_ui(lambda: self._tray.show(on))
+        except Exception:                     # noqa: BLE001
+            pass
 
     def _sleep(self):
         """Đang ẩn: cho phần giao diện ngủ để nhả CPU và RAM. Hiện cửa sổ là tự thức."""
@@ -508,6 +555,8 @@ def _probe_window(api, path):
         _wake(); state("mo-lai-hien", True)
         api._on_ui(form.Close); state("Alt-F4-an", False)
         api._show(); state("hien", True)
+        with updater.open_url("https://github.com/robots.txt") as r:
+            steps.append("mang=%s" % ("ok" if r.status == 200 else "SAI"))
     except BaseException:                     # noqa: BLE001
         import traceback
         steps.append("SAI\n" + traceback.format_exc())
@@ -590,6 +639,8 @@ def main():
             nap = threading.Timer(20, api._sleep)
             nap.daemon = True
             nap.start()                       # chờ giao diện nạp xong đã
+        if "--selftest-update" in sys.argv:   # tools/build.py: thử cài đè rồi tự mở lại
+            threading.Timer(3, lambda: api._up.install(sys.argv[-1])).start()
         if probe:
             threading.Thread(target=_probe_window, args=(api, probe), daemon=True).start()
 

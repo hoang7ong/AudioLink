@@ -48,22 +48,33 @@ Filename: "{sys}\netsh.exe"; \
   Parameters: "advfirewall firewall add rule name=""AudioLink UDP"" dir=in action=allow protocol=UDP localport=50554,50555"; \
   Check: IsAdminInstallMode; Flags: runhidden
 Filename: "{app}\AudioLink.exe"; Description: "Open AudioLink"; Flags: nowait postinstall skipifsilent
+; App tu cap nhat (updater.py): cai im lang xong thi mo lai
+Filename: "{app}\AudioLink.exe"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AudioLink UDP"""; \
   Check: IsAdminInstallMode; Flags: runhidden; RunOnceId: "DelAudioLinkFw"
 
 [Code]
+function IsSelfUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var R: Integer;
 begin
-  if CurStep = ssInstall then
+  if CurStep = ssInstall then begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AudioLink.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+    Sleep(800);
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var R: Integer;
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usUninstall then begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AudioLink.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'AudioLink');
+  end;
 end;

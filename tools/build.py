@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(ROOT, "build-log.txt")
@@ -60,6 +61,15 @@ def version_file():
     return path
 
 
+def app_version():
+    """Số bản nằm trong app, để updater.py so với bản mới nhất."""
+    path = os.path.join(ROOT, "build", "app-version.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="ascii") as f:
+        f.write(VERSION)
+    return path
+
+
 def build_exe():
     say("[1/3] Cai thu vien (lan dau mat vai phut)...")
     if run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
@@ -80,8 +90,10 @@ def build_exe():
             "--icon", os.path.join(ROOT, "src", "audiolink.ico"),
             "--add-data", os.path.join(ROOT, "src", "ui.html") + os.pathsep + ".",
             "--add-data", os.path.join(ROOT, "src", "audiolink.ico") + os.pathsep + ".",
+            "--add-data", app_version() + os.pathsep + ".",
             "--collect-all", "pyaudiowpatch", "--collect-all", "webview",
             "--hidden-import", "audiolink", "--hidden-import", "proc_capture", "--hidden-import", "link",
+            "--hidden-import", "updater", "--collect-data", "certifi",
             os.path.join("src", "AudioLink.pyw")]) or not os.path.exists(EXE):
         raise Fail("Dong goi AudioLink.exe that bai")
     return selftest()
@@ -119,7 +131,7 @@ def probe_window():
     if os.path.exists(out):
         with open(out, encoding="utf-8") as f:
             text = f.read().strip()
-    bad = code or "SAI" in text or "tray=ok" not in text
+    bad = code or "SAI" in text or "mang=ok" not in text
     say("      %sThu cua so (ma thoat %s): %s" % ("CANH BAO: " if bad else "", code, text))
 
 
@@ -156,6 +168,33 @@ def build_setup():
         raise Fail("Inno Setup bao loi")
 
 
+def app_pids():
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq AudioLink.exe", "/FO", "CSV", "/NH"],
+                       capture_output=True, text=True, errors="replace")
+    return {x.split('","')[1] for x in r.stdout.splitlines() if x.startswith('"AudioLink.exe"')}
+
+
+def probe_update():
+    """GitHub Actions: cài thật, bảo app tự cập nhật bằng chính bộ cài này, xem nó có tự mở lại không."""
+    app = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "AudioLink")
+    exe = os.path.join(app, "AudioLink.exe")
+    result = "SAI: khong cai duoc"
+    if run([SETUP, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"], timeout=180) == 0 and os.path.exists(exe):
+        first = str(subprocess.Popen([exe, "--selftest-update", SETUP]).pid)
+        result, end = "SAI: app khong tu mo lai", time.time() + 150
+        while time.time() < end:
+            time.sleep(2)
+            now = app_pids()
+            if now and first not in now:
+                result = "ok"
+                break
+    run(["taskkill", "/F", "/IM", "AudioLink.exe"])
+    time.sleep(3)
+    if os.path.exists(os.path.join(app, "unins000.exe")):
+        run([os.path.join(app, "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
+    say("      %sThu tu cap nhat: %s" % ("" if result == "ok" else "CANH BAO: ", result))
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")      # cmd cũ không in được chữ có dấu
     spare = "--spare" in sys.argv
@@ -179,6 +218,8 @@ def main():
         if not os.path.exists(EXE):
             raise Fail("Khong tao duoc AudioLink.exe")
         build_setup()
+        if CI:
+            probe_update()
     except Fail as e:
         print("\n----- cuoi build-log.txt -----\n" + tail().encode("ascii", "replace").decode())
         say("\n[X] %s" % e)
