@@ -1,4 +1,4 @@
-; Kich ban bo cai (Inno Setup). tools\build.py goi file nay sau khi da co dist\AudioLink.exe
+; Kich ban bo cai (Inno Setup). tools\build.py goi file nay sau khi da co dist\AudioLink
 
 #define AppName "AudioLink"
 #ifndef AppVer
@@ -25,8 +25,11 @@ PrivilegesRequiredOverridesAllowed=dialog
 PrivilegesRequired=lowest
 CloseApplications=no
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
-Source: "dist\AudioLink.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\AudioLink\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\AudioLink"; Filename: "{app}\AudioLink.exe"; AppUserModelID: "Long.AudioLink"

@@ -47,6 +47,11 @@ Bấm `Win + R`, gõ `mmsys.cpl`, xem tab **Playback** của máy stream. Không
 file VB-Cable ra thư mục, chuột phải `VBCABLE_Setup_x64.exe` → **Run as administrator**, rồi khởi động
 lại máy. Có nhưng bị mờ: chuột phải → **Enable**.
 
+## Game và anti-cheat
+
+AudioLink chỉ dùng API âm thanh có sẵn của Windows: không chèn mã, không móc vào game, không đọc bộ nhớ
+game, không cài driver. VB-Cable là driver, chỉ cài trên máy stream, đừng cài trên máy chơi game.
+
 ## Khác
 
 - Nút ✕ chỉ ẩn cửa sổ, tiếng vẫn truyền. Tắt hẳn: chuột phải vào biểu tượng AudioLink cạnh đồng hồ

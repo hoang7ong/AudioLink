@@ -11,7 +11,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(ROOT, "build-log.txt")
-EXE = os.path.join(ROOT, "dist", "AudioLink.exe")
+EXE = os.path.join(ROOT, "dist", "AudioLink", "AudioLink.exe")
 SETUP = os.path.join(ROOT, "Output", "AudioLink-Setup.exe")
 SPARE = "3.13"                    # bản Python dự phòng nếu bản đang có quá mới cho PyInstaller
 CI = bool(os.environ.get("GITHUB_ACTIONS"))
@@ -46,6 +46,20 @@ def tail(n=15):
         return "".join(f.readlines()[-n:])
 
 
+def version_file():
+    """Ghi rõ tên app, tác giả, số bản vào file exe để Windows và phần mềm khác nhận ra."""
+    nums = tuple(int(x) for x in (VERSION.split(".") + ["0"] * 4)[:4])
+    info = [("CompanyName", "Long"), ("ProductName", "AudioLink"), ("FileDescription", "AudioLink"),
+            ("OriginalFilename", "AudioLink.exe"), ("FileVersion", VERSION), ("ProductVersion", VERSION)]
+    path = os.path.join(ROOT, "build", "version.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("VSVersionInfo(ffi=FixedFileInfo(filevers=%r, prodvers=%r), kids=[StringFileInfo([StringTable("
+                "'040904B0', [%s])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])" % (
+                    nums, nums, ", ".join("StringStruct(%r, %r)" % kv for kv in info)))
+    return path
+
+
 def build_exe():
     say("[1/3] Cai thu vien (lan dau mat vai phut)...")
     if run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
@@ -58,9 +72,11 @@ def build_exe():
             os.remove(EXE)
         except OSError:
             raise Fail("AudioLink.exe dang chay. Tat app roi thu lai")
+    # dạng thư mục: mở nhanh, chỉ một tiến trình, không bung file ra thư mục tạm mỗi lần chạy
     # gọi qua "python -m" vì lệnh pyinstaller thường không có trong PATH
-    if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noconsole",
+    if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noconsole", "--noupx",
             "--name", "AudioLink", "--specpath", "build",
+            "--version-file", version_file(), "--exclude-module", "tkinter",
             "--icon", os.path.join(ROOT, "src", "audiolink.ico"),
             "--add-data", os.path.join(ROOT, "src", "ui.html") + os.pathsep + ".",
             "--add-data", os.path.join(ROOT, "src", "audiolink.ico") + os.pathsep + ".",
@@ -133,7 +149,7 @@ def build_setup():
         iscc = find_iscc()
     if not iscc:
         raise Fail("Khong tu cai duoc Inno Setup. Tai o jrsoftware.org/isdl.php roi chay lai.\n"
-                   "    Trong luc do co the dung luon file dist\\AudioLink.exe")
+                   "    Trong luc do co the dung thu muc dist\\AudioLink")
     if os.path.exists(SETUP):
         os.remove(SETUP)
     if run([iscc, "/DAppVer=" + VERSION, os.path.join("tools", "installer.iss")]) or not os.path.exists(SETUP):

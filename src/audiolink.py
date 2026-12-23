@@ -2,8 +2,10 @@
 """
 audiolink.py — phần âm thanh của AudioLink.
 
-Máy A: thu tiếng máy hoặc từng app + micro, trộn, gửi PCM 48 kHz stereo 16-bit qua LAN.
-Máy B: nhận, phát vào CABLE cho OBS. Hai máy tìm và ghép nhau ở link.py.
+Máy A (chơi game): thu tiếng máy hoặc từng app + micro rồi gửi thẳng, mỗi nguồn một luồng riêng.
+Không trộn, không đổi tần số ở đây, để gần như không tốn CPU của game.
+Máy B (stream): bù lệch nhịp từng luồng, trộn, chống vỡ tiếng, phát vào CABLE cho OBS.
+Hai máy tìm và ghép nhau ở link.py.
 """
 
 # ============================================================================
@@ -34,7 +36,7 @@ LOOPBACK_DEVICE_NAME = ""        # [sender] "" = loa mặc định; ghim "Maono"
 # "all"    = gửi TẤT CẢ tiếng ra loa/tai nghe (mặc định, đã test kỹ).
 # "custom" = chỉ gửi tiếng các app trong APP_LIST (vd cs2.exe, chrome.exe), bỏ Discord.
 #            Nhớ theo TÊN EXE: tắt/mở lại app hay khởi động lại máy vẫn tự gửi.
-#            Cần Windows 11; lỗi/không hỗ trợ → tự quay về "all" (không mất tiếng).
+#            Lỗi/không hỗ trợ → báo lỗi, KHÔNG tự gửi tất cả.
 AUDIO_SOURCE = "all"
 APP_LIST = ""                    # danh sách exe, cách nhau bằng dấu phẩy. Vd: "cs2.exe, chrome.exe"
 OUTPUT_DEVICE_NAME = "CABLE Input"  # [receiver] nơi OBS đọc tiếng ra
@@ -45,15 +47,14 @@ OUTPUT_DEVICE_NAME = "CABLE Input"  # [receiver] nơi OBS đọc tiếng ra
 DEVICE_BLOCK_FRAMES = 240
 # JITTER_MARGIN_MS: đệm dự phòng ở Máy B. Mạng dây: 2.0. Wi-Fi: 8-15.
 JITTER_MARGIN_MS = 2.0
-GAME_BUFFER_MARGIN_MS = 2.0      # [sender] đệm tiếng game khớp đồng hồ với mic
 # EXCLUSIVE_OUTPUT: Máy B mở CABLE ở chế độ độc quyền (bỏ qua mixer Windows) → trễ
 #   thấp hơn vài ms, giống cách Voicemeeter/ASIO làm. Chỉ bật nếu CABLE đang để 48000 Hz.
 #   Nếu bật mà lỗi "device unavailable", đặt lại False.
 EXCLUSIVE_OUTPUT = False
 
 # --- CHẤT LƯỢNG ---
-LIMITER_CEILING_DB = -1.0        # [sender] trần chống vỡ tiếng
-LIMITER_RELEASE_MS = 200         # [sender]
+LIMITER_CEILING_DB = -1.0        # [receiver] trần chống vỡ tiếng
+LIMITER_RELEASE_MS = 200         # [receiver]
 DITHER = True                    # [sender] dither TPDF khi hạ 16-bit
 ADAPTIVE_MARGIN = True           # [receiver] tự tăng đệm khi rách, hạ lại sau 5 phút êm
 MAX_MARGIN_MS = 30.0             # [receiver]
@@ -64,7 +65,6 @@ CONCEAL_MAX_PACKETS = 3          # [receiver] che tối đa ngần này gói m�
 # tiếng vẫn mượt nhờ MMCSS "Pro Audio" đăng ký riêng cho luồng âm thanh.
 # Máy B (chỉ stream): có thể để "above_normal". App tự chọn theo vai nếu để "auto".
 PROCESS_PRIORITY = "auto"        # auto|normal|above_normal|high
-STATS_EVERY_S = 2.0
 LOG_EVERY_S = 60.0               # ghi một dòng thống kê vào nhật ký mỗi phút
 
 # ============================================================================
@@ -86,7 +86,8 @@ import sys
 import threading
 import time
 
-import numpy as np
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")     # khỏi giữ sẵn RAM và luồng cho phép tính ma trận lớn
+import numpy as np                                      # noqa: E402
 
 
 def _app_dir():
@@ -135,9 +136,12 @@ def _load_ini(role):
 
 STREAM_RATE = 48000
 STREAM_CHANNELS = 2
-PACKET_FRAMES = 120                    # 2.5 ms → 496 byte: trễ thấp, vẫn < MTU
-HEADER = struct.Struct("<4sIIHH")
-MAGIC = b"ALK2"
+MAX_FRAMES = 320                       # khung mỗi gói: 1308 byte, vẫn nằm gọn trong một gói mạng
+HEADER = struct.Struct("<4sIIHBxI")    # magic, phiên, số thứ tự, số khung, luồng, tần số
+MAGIC = b"ALK3"
+PROTO = "3"                            # hai máy khác số này thì phải cập nhật cho giống nhau
+S_MIC, S_ALL, S_APP = 0, 1, 2          # luồng: micro · tất cả tiếng máy · từ 2 trở đi: từng app
+MAX_STREAMS = 32
 LINK_KEY = b""                         # khoá của lần nối này (link.py cấp). Trống = không gửi, không nhận
 TAG = 8                                # mỗi gói kèm 8 byte chữ ký
 
@@ -160,6 +164,8 @@ def _peer_msg(raw):
     """Đọc JSON tên máy/thiết bị từ máy kia; chỉ nhận chuỗi ngắn."""
     d = json.loads(raw.decode("utf-8"))
     return {str(k)[:12]: str(v)[:120] for k, v in list(d.items())[:6]}
+
+
 LOCK_PORT_SENDER = 50556
 LOCK_PORT_RECEIVER = 50557
 BASE_DIR = _app_dir()
@@ -215,12 +221,15 @@ class SincResampler:
         h = cutoff * np.sinc(cutoff * t) * win
         h /= h.sum(axis=1, keepdims=True)                  # mỗi pha có độ lợi DC = 1
         self.table = h.astype(np.float32)
+        d1 = np.gradient(h, 1.0 / self.PHASES, axis=0, edge_order=2)
+        self.d1 = d1.astype(np.float32)                    # đạo hàm theo pha, cho đường tính nhanh
+        self.d2 = (0.5 * np.gradient(d1, 1.0 / self.PHASES, axis=0, edge_order=2)).astype(np.float32)
         self.k = k
         self.reset()
 
     def reset(self):
-        self.buf = np.zeros((self.HALF - 1, self.ch), np.float32)  # mẫu lịch sử
-        self.pos = float(self.HALF - 1)
+        self.buf = np.zeros((self.HALF, self.ch), np.float32)      # mẫu lịch sử
+        self.pos = float(self.HALF)
 
     def fill(self):
         """Số khung đầu vào đang chờ (tính từ vị trí đọc hiện tại)."""
@@ -230,10 +239,12 @@ class SincResampler:
         self.buf = np.concatenate((self.buf, x.astype(np.float32, copy=False)))
 
     def max_out(self, ratio):
-        v = (len(self.buf) - self.HALF - self.pos) / ratio
+        v = (len(self.buf) - self.HALF - 1 - self.pos) / ratio
         return max(0, math.ceil(v - 1e-9))
 
     def pull(self, n, ratio):
+        if n and abs(ratio - 1.0) < 0.002:
+            return self._pull_near(n, ratio)
         p = self.pos + ratio * np.arange(n, dtype=np.float64)
         i = np.floor(p).astype(np.int64)
         ph = (p - i) * self.PHASES
@@ -246,37 +257,77 @@ class SincResampler:
         self._trim()
         return y.astype(np.float32, copy=False)
 
+    def _pull_near(self, n, ratio):
+        """Hai bên cùng 48 kHz, chỉ lệch vài chục ppm: trong một khối pha gần như đứng yên, nên
+        dùng một bộ hệ số + khai triển Taylor bậc 2 theo pha. Nhanh hơn nhiều, sai số không đáng kể."""
+        d = (ratio - 1.0) * np.arange(n) + self.pos
+        mid = 0.5 * (d[0] + d[-1])
+        i = int(math.floor(mid))
+        p = int(round((mid - i) * self.PHASES))
+        d = (d - i - p / self.PHASES).astype(np.float32)
+        seg = self.buf[i - self.HALF + 1:i + self.HALF + n]
+        y = np.empty((n, self.ch), np.float32)
+        for c in range(self.ch):
+            x = np.ascontiguousarray(seg[:, c])
+            y[:, c] = np.correlate(x, self.table[p], "valid") + d * (
+                np.correlate(x, self.d1[p], "valid") + d * np.correlate(x, self.d2[p], "valid"))
+        self.pos += n * ratio
+        self._trim()
+        return y
+
     def discard(self, frames):
         self.pos = min(self.pos + frames, float(len(self.buf)))
         self._trim()
 
     def _trim(self):
-        drop = int(self.pos) - (self.HALF - 1)
+        drop = int(self.pos) - self.HALF
         if drop > 0:
             self.buf = self.buf[drop:]
             self.pos -= drop
 
 
+class Bursts:
+    """Windows giao/nhận tiếng theo cụm (thường 10 ms), dù mỗi lần gọi chỉ 5 ms. Đo cỡ cụm thật."""
+    GAP_S = 0.003
+    START_S = 0.010                      # chưa đo được thì coi như 10 ms
+
+    def __init__(self, rate):
+        self.size = rate * self.START_S
+        self.seen = []
+        self.cur = 0
+        self.t0 = None
+
+    def add(self, now, n):
+        """Trả True nếu đây là lần gọi mở đầu một cụm mới."""
+        if self.t0 is not None and now - self.t0 < self.GAP_S:
+            self.cur += n
+            return False
+        if self.t0 is not None:
+            self.seen.append(self.cur)
+            if len(self.seen) >= 32:     # lấy trung vị: vài cụm dính nhau vì mạng khựng không làm lệch
+                self.size = float(sorted(self.seen)[16])
+                self.seen = []
+        self.cur, self.t0 = n, now
+        return True
+
+
 class ElasticBuffer:
-    """Bộ đệm co giãn (jitter buffer) + bù lệch xung nhịp tự động.
+    """Bộ đệm co giãn + bù lệch nhịp giữa hai card âm thanh.
 
-    - push(): bên ghi (callback card thu / luồng mạng) đổ dữ liệu vào.
-    - pull(n): bên đọc (callback card phát / luồng chính) lấy đúng n khung.
+    push(): bên ghi (mạng). pull(n): bên đọc (card phát) lấy đúng n khung.
 
-    Mức đệm "mượt" = số khung đang có + phần đã trôi qua kể từ lần ghi gần
-    nhất (khử bậc thang gói 5 ms / chu kỳ card 10 ms, nên không bị dao động
-    khi pha giữa 2 bên xoay dần). Bộ điều khiển PI giữ mức này đúng bằng
-    "1 lần đọc + 1 lần ghi + biên an toàn" bằng cách chỉnh tốc độ đọc vài
-    chục–vài trăm ppm (tai người không nghe ra). Nhờ vậy độ trễ luôn ở mức
-    thấp nhất mà vẫn không cạn, kể cả khi chạy 8 tiếng hay 24/7.
+    Mức đệm "mượt" = số khung đang có + phần đáng lẽ đã tới kể từ cụm ghi gần nhất, đo ở đầu mỗi
+    cụm đọc nên không dao động theo pha giữa hai bên. Bộ điều khiển PI giữ mức này đúng bằng
+    "1 cụm đọc + 1 cụm ghi + biên an toàn" (mức thấp nhất mà không cạn ở mọi pha) bằng cách chỉnh
+    tốc độ đọc vài chục–vài trăm ppm, tai người không nghe ra.
     Khi cạn: fade-out → im lặng → đệm lại → fade-in 2 ms (không bụp).
     """
     KP = 100.0        # ppm cho mỗi ms sai lệch
-    KI = 2.5          # ppm cho mỗi ms·giây tích lũy (tắt dần tới hạn, chu kỳ ~2 phút)
+    KI = 2.5          # ppm cho mỗi ms·giây tích lũy
     MAX_PPM = 1000.0  # giới hạn bù (xung nhịp thật thường lệch < 200 ppm)
     EMA_S = 0.5       # hằng số thời gian làm mượt mức đệm (giây)
 
-    def __init__(self, in_rate, out_rate, channels=2, margin_ms=3.0,
+    def __init__(self, in_rate, out_rate, channels=2, margin_ms=2.0,
                  max_margin_ms=40.0, adaptive=True, clock=time.monotonic):
         self.in_rate = float(in_rate)
         self.out_rate = float(out_rate)
@@ -285,18 +336,16 @@ class ElasticBuffer:
         self.rs = SincResampler(channels, cutoff=0.92 * min(1.0, 1.0 / self.nominal))
         self.lock = threading.Lock()
         self.clock = clock
-        self.min_margin = margin_ms
-        self.margin_ms = margin_ms
+        self.min_margin = self.margin_ms = margin_ms
         self.max_margin = max_margin_ms
         self.adaptive = adaptive
         self.fade_n = max(16, int(out_rate * 0.002))
-        self.ppm = 0.0
-        self.integ = 0.0
-        self.max_push = 0.0
-        self.max_pull = 0.0
-        self.underruns = 0
-        self.overflows = 0
+        self.ppm = self.integ = 0.0
+        self.w = Bursts(self.in_rate)
+        self.r = Bursts(self.out_rate)
+        self.underruns = self.overflows = 0
         self.last_underrun_t = clock()
+        self.last_push_t = clock()
         self._reset_locked()
 
     # ---- nội bộ -----------------------------------------------------------
@@ -304,23 +353,24 @@ class ElasticBuffer:
         self.rs.reset()
         self.priming = True
         self.fade_in = False
-        self.t_push = None
+        self.starved = None
         self.fill_ema = None
+        self.t_ctl = None
         self.last = np.zeros(self.ch, np.float32)
 
     def _target(self):
-        # đủ cho 1 lần đọc + 1 lần ghi + bộ lọc + biên an toàn (đơn vị: khung vào)
-        return (self.rs.HALF + self.max_pull * self.nominal + self.max_push
+        return (self.rs.HALF + 1 + self.r.size * self.nominal + self.w.size
                 + self.margin_ms * self.in_rate / 1000.0)
 
     def _smooth_fill(self, now):
         fill = self.rs.fill()
-        if self.t_push is not None:
-            fill += min((now - self.t_push) * self.in_rate, self.max_push)
+        if self.w.t0 is not None:
+            fill += min((now - self.w.t0) * self.in_rate, self.w.size)
         return fill
 
-    def _control(self, now, dt):
-        s = self._smooth_fill(now)
+    def _control(self, now, s):
+        dt = min(0.1, now - self.t_ctl) if self.t_ctl is not None else 0.01
+        self.t_ctl = now
         a = min(1.0, dt / self.EMA_S)
         self.fill_ema = s if self.fill_ema is None else self.fill_ema + (s - self.fill_ema) * a
         err_ms = (self.fill_ema - self._target()) * 1000.0 / self.in_rate
@@ -345,32 +395,42 @@ class ElasticBuffer:
         if n == 0:
             return
         with self.lock:
-            self.max_push = max(float(n), self.max_push * 0.9999)
+            now = self.last_push_t = self.clock()
+            if self.starved is not None:
+                if now - self.starved < 0.1:      # tới muộn thật → nới biên; còn im lâu là app ngừng phát tiếng
+                    self.underruns += 1
+                    self.last_underrun_t = now
+                    if self.adaptive:
+                        self.margin_ms = min(self.max_margin, self.margin_ms + 1.0)
+                self.starved = None
+            self.w.add(now, n)
             self.rs.push(x)
-            self.t_push = self.clock()
-            fill = self.rs.fill()
-            target = self._target()
-            if not self.priming and fill > target + 0.04 * self.in_rate:  # dư > 40 ms: bỏ bớt
+            fill, target = self.rs.fill(), self._target()
+            if self.priming:                      # chưa ai đọc (đang mở card): không cho phình mãi
+                if fill > self.in_rate:
+                    self.rs.discard(fill - target)
+            elif fill > target + 0.04 * self.in_rate:                  # dư > 40 ms: bỏ bớt
                 self.rs.discard(fill - target)
                 self.overflows += 1
                 self.fill_ema = None
                 self.fade_in = True
 
     def pull(self, n):
-        out = np.zeros((n, self.ch), np.float32)
+        """n khung float32, hoặc None nếu chưa có gì để phát."""
         with self.lock:
             now = self.clock()
-            self.max_pull = max(float(n), self.max_pull * 0.9999)
+            first = self.r.add(now, n)
+            s = self._smooth_fill(now)
             if self.priming:
-                if self._smooth_fill(now) < self._target() or self.rs.fill() < self.rs.HALF + n * self.nominal:
-                    return out
-                # dữ liệu dồn trong lúc chờ (mở thiết bị, mạng vừa hết nghẽn) → bỏ phần
-                # cũ, chỉ giữ đúng mức mục tiêu để bắt đầu ngay với độ trễ thấp nhất
-                excess = self.rs.fill() - self._target()
+                if s < self._target() or self.rs.fill() < self.rs.HALF + 1 + n * self.nominal:
+                    return None
+                # dữ liệu dồn trong lúc chờ → bỏ phần cũ, bắt đầu ngay ở mức thấp nhất
+                excess = min(s - self._target(), self.rs.fill() - self.rs.HALF - 2 - n * self.nominal)
                 if excess > 0:
                     self.rs.discard(excess)
+                    s -= excess
                 self.priming = False
-                self.fade_in = True
+                self.fade_in = first = True
             ratio = self.nominal * (1.0 + self.ppm * 1e-6)
             m = self.rs.max_out(ratio)
             if m >= n:
@@ -380,9 +440,11 @@ class ElasticBuffer:
                     y[:f] *= np.linspace(0.0, 1.0, f, dtype=np.float32)[:, None]
                     self.fade_in = False
                 self.last = y[-1].copy()
-                self._control(now, n / self.out_rate)
+                if first:
+                    self._control(now, s)
                 return y
             # ---- cạn dữ liệu: fade-out phần còn lại rồi im lặng, đệm lại ----
+            out = np.zeros((n, self.ch), np.float32)
             if m > 0:
                 y = self.rs.pull(m, ratio)
                 y *= np.linspace(1.0, 0.0, m, dtype=np.float32)[:, None]
@@ -391,25 +453,16 @@ class ElasticBuffer:
                 f = min(self.fade_n, n)
                 out[:f] = self.last[None, :] * np.linspace(1.0, 0.0, f, dtype=np.float32)[:, None]
             self.last[:] = 0.0
-            self.underruns += 1
             self.priming = True
-            self.fill_ema = None
-            self.last_underrun_t = now
-            if self.adaptive:
-                self.margin_ms = min(self.max_margin, self.margin_ms + 1.0)
+            self.starved = now
+            self.fill_ema = self.t_ctl = None
             return out
 
     def stats(self):
         with self.lock:
             fill = self.fill_ema if self.fill_ema is not None else self.rs.fill()
-            return {
-                "fill_ms": fill * 1000.0 / self.in_rate,
-                "ppm": self.ppm,
-                "margin_ms": self.margin_ms,
-                "underruns": self.underruns,
-                "overflows": self.overflows,
-                "priming": self.priming,
-            }
+            return {"fill_ms": fill * 1000.0 / self.in_rate, "ppm": self.ppm, "margin_ms": self.margin_ms,
+                    "underruns": self.underruns, "overflows": self.overflows, "priming": self.priming}
 
 
 def setup_logging(name):
@@ -604,8 +657,32 @@ def mic_to_stereo(x, mode):
     return np.repeat(m[:, None], 2, axis=1).astype(np.float32)
 
 
+class OutStream:
+    """Một nguồn tiếng: float32 stereo → 16-bit → ký → UDP. Mỗi nguồn chỉ một luồng gọi."""
+
+    def __init__(self, tx, sid, rate, gain):
+        self.tx, self.sid, self.rate, self.scale = tx, sid, int(rate), gain * 32767.0
+        self.rng = np.random.default_rng()
+
+    def send(self, x):
+        tx, sid = self.tx, self.sid
+        peak = float(np.abs(x).max(initial=0.0))
+        tx.peak[sid] = max(tx.peak.get(sid, 0.0), peak)
+        s = x * self.scale
+        if DITHER and peak > 0:
+            s += self.rng.random(s.shape, np.float32) - self.rng.random(s.shape, np.float32)
+        np.rint(s, out=s)
+        np.clip(s, -32768, 32767, out=s)
+        pcm = s.astype("<i2").tobytes()
+        for i in range(0, len(pcm), MAX_FRAMES * 4):
+            part = pcm[i:i + MAX_FRAMES * 4]
+            seq = tx.seq.get(sid, 0)
+            tx.seq[sid] = (seq + 1) & 0xFFFFFFFF
+            tx.send(HEADER.pack(MAGIC, tx.session, seq, len(part) // 4, sid, self.rate) + part)
+
+
 class UdpSender:
-    """Trộn → limiter → 16-bit → cắt gói 5 ms → UDP."""
+    """Ổ gửi chung của mọi nguồn + nhịp chào hỏi với Máy B."""
 
     def __init__(self, log):
         self.log = log
@@ -615,19 +692,25 @@ class UdpSender:
         except OSError:
             pass
         self.session = random.getrandbits(32)
-        self.seq = 0
-        self.acc = bytearray()             # đệm byte PCM, cắt theo gói — ít cấp phát hơn
-        self.pkt_bytes = PACKET_FRAMES * STREAM_CHANNELS * 2
-        self.limiter = Limiter(STREAM_RATE, LIMITER_CEILING_DB, LIMITER_RELEASE_MS)
-        self.rng = np.random.default_rng()
-        self._hdr = HEADER                 # tra cục bộ cho nhanh
+        self.seq = {}
+        self.peak = {}
         self.sent = 0
         self.send_errors = 0
         self.last_err_log = 0.0
-        self.peak = {"game": 0.0, "mic": 0.0, "out": 0.0}
         self.peer = None
         self.peer_t = 0.0
         self.hello_t = 0.0
+
+    def send(self, data):
+        try:
+            self.sock.sendto(data + sign(data), (RECEIVER_IP, UDP_PORT))   # đọc lại IP mỗi lần: máy kia có thể đổi
+            self.sent += 1
+        except OSError as e:               # mất mạng tạm thời: bỏ gói, chạy tiếp
+            self.send_errors += 1
+            now = time.monotonic()
+            if now - self.last_err_log > 30:
+                self.last_err_log = now
+                self.log.warning("Lỗi gửi UDP tới %s:%s — %s", RECEIVER_IP, UDP_PORT, e)
 
     def remote(self, now):
         return self.peer if self.peer and now - self.peer_t < PEER_TIMEOUT_S else None
@@ -646,43 +729,10 @@ class UdpSender:
         except (OSError, ValueError):       # Máy B chưa mở app / mất mạng: thử lại giây sau
             pass
 
-    def process(self, mic, game):
-        mix = game * GAME_VOLUME
-        self.peak["game"] = max(self.peak["game"], float(np.abs(game).max(initial=0.0)))
-        if mic is not None:
-            mix = mix + mic * MIC_VOLUME
-            self.peak["mic"] = max(self.peak["mic"], float(np.abs(mic).max(initial=0.0)))
-        mix = self.limiter.process(mix.astype(np.float32, copy=False))
-        self.peak["out"] = max(self.peak["out"], float(np.abs(mix).max(initial=0.0)))
-        s = mix * 32767.0
-        if DITHER:
-            s += (self.rng.random(s.shape, np.float32) - self.rng.random(s.shape, np.float32))
-        np.rint(s, out=s)
-        np.clip(s, -32768, 32767, out=s)
-        self.acc += s.astype("<i2").tobytes()
-        pb = self.pkt_bytes
-        acc = self.acc
-        sock = self.sock
-        dest = (RECEIVER_IP, UDP_PORT)     # đọc lại mỗi lần: máy kia có thể đổi IP
-        pack = self._hdr.pack
-        off = 0
-        n = len(acc)
-        while n - off >= pb:
-            pkt = pack(MAGIC, self.session, self.seq & 0xFFFFFFFF, PACKET_FRAMES, 0) + bytes(acc[off:off + pb])
-            pkt += sign(pkt)
-            self.seq += 1
-            off += pb
-            try:
-                sock.sendto(pkt, dest)
-                self.sent += 1
-            except OSError as e:           # mất mạng tạm thời: bỏ gói, chạy tiếp
-                self.send_errors += 1
-                now = time.monotonic()
-                if now - self.last_err_log > 30:
-                    self.last_err_log = now
-                    self.log.warning("Lỗi gửi UDP tới %s:%s — %s", RECEIVER_IP, UDP_PORT, e)
-        if off:
-            del acc[:off]
+
+def version_note(peer):
+    """Hai máy chạy hai bản khác nhau thì báo ra màn hình, vì tiếng sẽ không qua được."""
+    return ["e_ver", peer.get("host", "")] if peer and peer.get("v") != PROTO else ""
 
 
 def parse_app_list(s):
@@ -729,203 +779,134 @@ def find_speaker_of(p, loop_dev):
     return None
 
 
+def card_latency(stream, kind, log):
+    try:
+        ms = (stream.get_input_latency() if kind == "in" else stream.get_output_latency()) * 1000
+        log.info("Trễ card theo Windows (%s): %.1f ms", kind, ms)
+    except Exception:                        # noqa: BLE001 — chỉ để ghi nhật ký
+        pass
+
+
 def run_sender(tx, log):
     p = pyaudio.PyAudio()
     streams = []
-    st = {"master_t": time.monotonic(), "loop_t": time.monotonic(), "error": None}
-    mixer = None      # có giá trị khi chỉ gửi các app được chọn
+    seen = {}                                # nguồn → lần cuối có tiếng tới
+    fault = []
+    apps = None                              # có giá trị khi chỉ gửi các app được chọn
 
-    def guard(fn):
-        """Bọc callback: lỗi không làm chết luồng âm thanh, chỉ báo để khởi động lại."""
+    def open_input(dev, channels, sid, gain, to_stereo):
+        out = OutStream(tx, sid, int(dev["defaultSampleRate"]), gain)
+        boosted = []
+        seen[sid] = time.monotonic()
+
         def cb(in_data, frame_count, time_info, status):
             try:
-                return fn(in_data, frame_count)
-            except Exception as e:      # noqa: BLE001
-                st["error"] = repr(e)
-                return (None, pyaudio.paContinue)
-        return cb
+                if not boosted:
+                    boosted.append(mmcss_boost())
+                seen[sid] = time.monotonic()
+                out.send(to_stereo(np.frombuffer(in_data, np.float32).reshape(-1, channels)))
+            except Exception as e:           # noqa: BLE001 — không để chết luồng, báo để mở lại
+                fault.append(repr(e))
+            return (None, pyaudio.paContinue)
+        streams.append(p.open(format=pyaudio.paFloat32, channels=channels, rate=int(dev["defaultSampleRate"]),
+                              input=True, input_device_index=dev["index"],
+                              frames_per_buffer=DEVICE_BLOCK_FRAMES, stream_callback=cb))
+        card_latency(streams[-1], "in", log)
 
     try:
         if not RECEIVER_IP or not LINK_KEY:
             raise Restart("Chưa ghép với máy stream", "e_unpaired")
-        if AUDIO_SOURCE == "custom":
-            import proc_capture
-            mixer = proc_capture.AppMixer(
-                lambda: parse_app_list(APP_LIST),
-                lambda: ElasticBuffer(STREAM_RATE, STREAM_RATE, STREAM_CHANNELS,
-                                      margin_ms=GAME_BUFFER_MARGIN_MS, adaptive=False),
-                log, mmcss_boost)
-            mixer.start()
-        loop_dev = find_loopback(p, log)
-        if loop_dev is None:
-            raise Restart("Không tìm thấy thiết bị loopback (chưa có loa/tai nghe?)", "e_noout")
-        loop_rate = int(loop_dev["defaultSampleRate"])
-        loop_ch = int(loop_dev["maxInputChannels"])
-        mic_dev = find_mic(p) if MIC_ENABLED else None
         retry_at = None
-        if MIC_ENABLED and mic_dev is None:
+        mic_dev = find_mic(p) if MIC_ENABLED else None
+        if mic_dev is not None:
+            log.info("Mic: %s (%d Hz)", mic_dev["name"], mic_dev["defaultSampleRate"])
+            open_input(mic_dev, min(2, int(mic_dev["maxInputChannels"])), S_MIC, MIC_VOLUME,
+                       lambda x: mic_to_stereo(x, MIC_CHANNEL))
+        elif MIC_ENABLED:
             log.warning("Không tìm thấy mic '%s' → tạm gửi riêng tiếng máy, 1 phút sau thử lại "
                         "(kiểm tra lại dây cắm hoặc chọn mic khác)", MIC_DEVICE_NAME)
             retry_at = time.monotonic() + 60
-        log.info("Loopback: %s (%d Hz, %d kênh)", loop_dev["name"], loop_rate, loop_ch)
-        game_eb = None
 
-        if mic_dev is not None:
-            # ---- Mic làm đồng hồ chủ, tiếng game đi qua bộ đệm co giãn ----
-            mic_rate = int(mic_dev["defaultSampleRate"])
-            mic_ch = min(2, int(mic_dev["maxInputChannels"]))
-            log.info("Mic: %s (%d Hz, %d kênh, chế độ %s)", mic_dev["name"], mic_rate, mic_ch, MIC_CHANNEL)
-            if mixer is None:
-                game_eb = ElasticBuffer(loop_rate, STREAM_RATE, STREAM_CHANNELS,
-                                        margin_ms=GAME_BUFFER_MARGIN_MS)
-            source = mixer or game_eb
-            mic_rs = SincResampler(STREAM_CHANNELS, 0.92 * min(1.0, STREAM_RATE / mic_rate)) \
-                if mic_rate != STREAM_RATE else None
-            mic_ratio = mic_rate / STREAM_RATE
-
-            def on_loop(in_data, frame_count):
-                x = np.frombuffer(in_data, np.float32).reshape(-1, loop_ch)
-                game_eb.push(downmix_to_stereo(x))
-                st["loop_t"] = time.monotonic()
-                return (None, pyaudio.paContinue)
-
-            mmcss = {"h": None}
-
-            def on_mic(in_data, frame_count):
-                if mmcss["h"] is None:
-                    mmcss["h"] = mmcss_boost() or True  # chỉ thử 1 lần
-                st["master_t"] = time.monotonic()
-                x = np.frombuffer(in_data, np.float32).reshape(-1, mic_ch)
-                m = mic_to_stereo(x, MIC_CHANNEL)
-                if mic_rs is not None:
-                    mic_rs.push(m)
-                    k = mic_rs.max_out(mic_ratio)
-                    if k == 0:
-                        return (None, pyaudio.paContinue)
-                    m = mic_rs.pull(k, mic_ratio)
-                tx.process(m, source.pull(len(m)))
-                return (None, pyaudio.paContinue)
-
-            if mixer is None:
-                streams.append(p.open(format=pyaudio.paFloat32, channels=loop_ch, rate=loop_rate,
-                                      input=True, input_device_index=loop_dev["index"],
-                                      frames_per_buffer=DEVICE_BLOCK_FRAMES, stream_callback=guard(on_loop)))
-            streams.append(p.open(format=pyaudio.paFloat32, channels=mic_ch, rate=mic_rate,
-                                  input=True, input_device_index=mic_dev["index"],
-                                  frames_per_buffer=DEVICE_BLOCK_FRAMES, stream_callback=guard(on_mic)))
-        else:
-            # ---- Không có mic: loopback làm đồng hồ chủ ----
-            loop_rs = SincResampler(STREAM_CHANNELS, 0.92 * min(1.0, STREAM_RATE / loop_rate)) \
-                if loop_rate != STREAM_RATE else None
-            loop_ratio = loop_rate / STREAM_RATE
-
-            mmcss_m = {"h": None}
-
-            def on_loop_master(in_data, frame_count):
-                if mmcss_m["h"] is None:
-                    mmcss_m["h"] = mmcss_boost() or True
-                now = time.monotonic()
-                st["master_t"] = st["loop_t"] = now
-                g = downmix_to_stereo(np.frombuffer(in_data, np.float32).reshape(-1, loop_ch))
-                if loop_rs is not None:
-                    loop_rs.push(g)
-                    k = loop_rs.max_out(loop_ratio)
-                    if k == 0:
-                        return (None, pyaudio.paContinue)
-                    g = loop_rs.pull(k, loop_ratio)
-                if mixer is not None:           # chỉ mượn nhịp của loa, bỏ tiếng tổng
-                    g = mixer.pull(len(g))
-                tx.process(None, g)
-                return (None, pyaudio.paContinue)
-
-            streams.append(p.open(format=pyaudio.paFloat32, channels=loop_ch, rate=loop_rate,
-                                  input=True, input_device_index=loop_dev["index"],
-                                  frames_per_buffer=DEVICE_BLOCK_FRAMES, stream_callback=guard(on_loop_master)))
-
-        # ---- Giữ loopback luôn chạy: phát 'im lặng tuyệt đối' ra chính loa đó ----
-        # WASAPI loopback ngừng đưa dữ liệu khi không có app nào phát tiếng;
-        # luồng số 0 này giữ nhịp đều. Đây là SỐ 0, không phải tiếng mic → không lặp giọng.
         keepalive = False
-        spk = find_speaker_of(p, loop_dev)
-        if spk is not None and (mixer is None or mic_dev is None):
-            spk_ch = int(spk["maxOutputChannels"])
-            zeros = {"b": bytes(4 * spk_ch * 4096)}
+        if AUDIO_SOURCE == "custom":
+            import proc_capture
+            apps = proc_capture.AppCaptures(
+                lambda: parse_app_list(APP_LIST), range(S_APP, MAX_STREAMS),
+                lambda sid: OutStream(tx, sid, proc_capture.RATE, GAME_VOLUME).send, log, mmcss_boost)
+            apps.start()
+        else:
+            loop_dev = find_loopback(p, log)
+            if loop_dev is None:
+                raise Restart("Không tìm thấy thiết bị loopback (chưa có loa/tai nghe?)", "e_noout")
+            log.info("Loopback: %s (%d Hz, %d kênh)", loop_dev["name"], loop_dev["defaultSampleRate"],
+                     loop_dev["maxInputChannels"])
+            open_input(loop_dev, int(loop_dev["maxInputChannels"]), S_ALL, GAME_VOLUME, downmix_to_stereo)
+            # Loopback ngừng đưa dữ liệu khi không app nào phát tiếng: phát "im lặng tuyệt đối" ra
+            # chính loa đó để giữ nhịp đều. Đây là SỐ 0, không phải tiếng mic → không lặp giọng.
+            spk = find_speaker_of(p, loop_dev)
+            if spk is not None:
+                spk_ch = int(spk["maxOutputChannels"])
+                zeros = [bytes(4 * spk_ch * 4096)]
 
-            def on_keepalive(in_data, frame_count):
-                need = frame_count * spk_ch * 4
-                if need > len(zeros["b"]):
-                    zeros["b"] = bytes(need)
-                return (zeros["b"][:need], pyaudio.paContinue)
-            try:
-                streams.append(p.open(format=pyaudio.paFloat32, channels=spk_ch,
-                                      rate=int(spk["defaultSampleRate"]), output=True,
-                                      output_device_index=spk["index"],
-                                      frames_per_buffer=DEVICE_BLOCK_FRAMES,
-                                      stream_callback=guard(on_keepalive)))
-                keepalive = True
-            except Exception as e:      # noqa: BLE001
-                log.warning("Không mở được luồng giữ nhịp cho loa (%s) — vẫn chạy được", e)
+                def on_keepalive(in_data, frame_count, time_info, status):
+                    need = frame_count * spk_ch * 4
+                    if need > len(zeros[0]):
+                        zeros[0] = bytes(need)
+                    return (zeros[0][:need], pyaudio.paContinue)
+                try:
+                    streams.append(p.open(format=pyaudio.paFloat32, channels=spk_ch,
+                                          rate=int(spk["defaultSampleRate"]), output=True,
+                                          output_device_index=spk["index"],
+                                          frames_per_buffer=DEVICE_BLOCK_FRAMES * 4,    # không cần nhanh, cần nhẹ
+                                          stream_callback=on_keepalive))
+                    keepalive = True
+                except Exception as e:       # noqa: BLE001
+                    log.warning("Không mở được luồng giữ nhịp cho loa (%s) — vẫn chạy được", e)
 
         for s in streams:
             s.start_stream()
-        log.info("Đang gửi tới %s:%d (48000 Hz, stereo, 16-bit, gói 5 ms)", RECEIVER_IP, UDP_PORT)
-
-        last_stats = last_log = time.monotonic()
-        last_sent = tx.sent
+        log.info("Đang gửi tới %s:%d", RECEIVER_IP, UDP_PORT)
+        host = socket.gethostname()
+        last_log, last_sent = time.monotonic(), tx.sent
         while True:
-            time.sleep(0.25)
-            now = time.monotonic()
-            if STOP_EVENT.is_set():
+            if STOP_EVENT.wait(0.5):
                 return
-            if st["error"]:
-                raise Restart("Lỗi trong callback âm thanh: " + st["error"], "e_audio", st["error"])
-            # (không mic + không giữ nhịp được thì loopback im khi máy im → không coi là lỗi)
-            if now - st["master_t"] > 2.0 and (mic_dev is not None or keepalive):
-                raise Restart("Thiết bị chủ ngừng gửi dữ liệu (rút dây / đổi thiết bị?)", "e_devstop")
-            if keepalive and game_eb is not None and now - st["loop_t"] > 5.0:
+            now = time.monotonic()
+            if fault:
+                raise Restart("Lỗi trong callback âm thanh: " + fault[0], "e_audio", fault[0])
+            if S_MIC in seen and now - seen[S_MIC] > 3.0:
+                raise Restart("Micro ngừng gửi dữ liệu (rút dây / đổi thiết bị?)", "e_devstop")
+            if keepalive and now - seen[S_ALL] > 5.0:
                 raise Restart("Loopback ngừng chạy", "e_devstop")
             if any(not s.is_active() for s in streams):
                 raise Restart("Một luồng âm thanh đã dừng", "e_devstop")
             if retry_at is not None and now > retry_at:
                 raise Restart("Thử tìm lại mic", "e_mic")
-            # cập nhật nhanh cho GUI (mỗi 0.25s): mức tiếng + gói/s
-            pk = tx.peak
-            apps = [a[:-4] if a.endswith(".exe") else a for a in parse_app_list(APP_LIST)]
-            tx.beat({"host": socket.gethostname(),
-                     "app": "@all" if mixer is None else ", ".join(apps) or "@none",
+            names = [a[:-4] if a.endswith(".exe") else a for a in parse_app_list(APP_LIST)]
+            tx.beat({"host": host, "v": PROTO,
+                     "app": "@all" if apps is None else ", ".join(names) or "@none",
                      "mic": mic_dev["name"] if mic_dev is not None else "@off"}, now)
-            _publish(role="sender", connected=True, message="", remote=tx.remote(now),
-                     app_error=mixer.error if mixer is not None else "",
-                     game_db=db(pk["game"]), mic_db=db(pk["mic"]), out_db=db(pk["out"]),
-                     pps=(tx.sent - last_sent) / max(now - last_stats, 1e-6),
-                     errors=tx.send_errors)
-            if now - last_stats >= STATS_EVERY_S:
-                rate = (tx.sent - last_sent) / (now - last_stats)
-                line = (f"Game {db(pk['game']):6.1f} dB | Mic {db(pk['mic']):6.1f} dB | "
-                        f"Ra {db(pk['out']):6.1f} dB | Limiter {db(tx.limiter.min_gain):5.1f} dB | "
-                        f"{rate:5.0f} gói/s | lỗi gửi {tx.send_errors}")
-                if game_eb is not None:
-                    gs = game_eb.stats()
-                    line += (f" | đệm game {gs['fill_ms']:5.1f} ms ({gs['ppm']:+.0f} ppm) "
-                             f"rách {gs['underruns']}")
-                if now - last_log >= LOG_EVERY_S:
-                    last_log = now
-                    log.info(line)
-                tx.peak = {"game": 0.0, "mic": 0.0, "out": 0.0}
-                tx.limiter.min_gain = 1.0
-                last_stats, last_sent = now, tx.sent
+            peer = tx.remote(now)
+            _publish(role="sender", connected=True, message="", remote=peer,
+                     app_error=version_note(peer) or (apps.error if apps is not None else ""))
+            if now - last_log >= LOG_EVERY_S:
+                peaks, tx.peak = dict(tx.peak), {}
+                level = " · ".join("%s %.0f dB" % ({S_MIC: "mic", S_ALL: "máy"}.get(k, "app%d" % k), db(v))
+                                   for k, v in sorted(peaks.items()))
+                log.info("%.0f gói/s | %s | lỗi gửi %d", (tx.sent - last_sent) / (now - last_log), level, tx.send_errors)
+                last_log, last_sent = now, tx.sent
     finally:
-        if mixer is not None:
-            mixer.stop()
+        if apps is not None:
+            apps.stop()
         for s in streams:
             try:
                 s.stop_stream()
                 s.close()
-            except Exception:
+            except Exception:                # noqa: BLE001
                 pass
         try:
             p.terminate()
-        except Exception:
+        except Exception:                    # noqa: BLE001
             pass
 
 
@@ -933,30 +914,83 @@ def run_sender(tx, log):
 # VAI RECEIVER — chạy trên MÁY B (Streaming PC): nhận + phát cho OBS
 # ============================================================================
 
-class NetReceiver(threading.Thread):
-    """Luồng nhận UDP: kiểm tra gói, xử lý mất/đảo gói, đổ vào jitter buffer."""
+class InStream:
+    """Một nguồn đang nhận: đánh số gói, che gói mất, đổ vào bộ đệm riêng."""
+    FADE = np.linspace(0.0, 1.0, 96, dtype=np.float32)[:, None]
 
-    def __init__(self, log, eb):
+    def __init__(self, rate, out_rate):
+        self.rate = rate
+        self.eb = ElasticBuffer(rate, out_rate, STREAM_CHANNELS, margin_ms=JITTER_MARGIN_MS,
+                                max_margin_ms=MAX_MARGIN_MS, adaptive=ADAPTIVE_MARGIN)
+        self.expect = None
+        self.last = None
+        self.lost = self.late = 0
+
+    def feed(self, seq, x):
+        if self.expect is not None:
+            gap = (seq - self.expect) & 0xFFFFFFFF
+            if gap >= 0x80000000:                 # gói cũ / trùng / đến muộn → bỏ
+                self.late += 1
+                return
+            if gap:
+                self.lost += gap
+                if gap <= CONCEAL_MAX_PACKETS and self.last is not None:
+                    # Lấp chỗ trống: gói trước đảo ngược thời gian (nối liền mạch) + mờ dần về 0,
+                    # phần còn lại im lặng. Gói thật kế tiếp fade-in 2 ms → không "tách"/"bụp".
+                    n = len(self.last)
+                    self.eb.push(self.last[::-1] * np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None])
+                    if gap > 1:
+                        self.eb.push(np.zeros(((gap - 1) * n, 2), np.float32))
+                    f = min(len(x), len(self.FADE))
+                    x[:f] *= self.FADE[:f]
+                # mất nhiều hơn: bộ đệm tự fade/đệm lại, không chèn gì
+        self.expect = (seq + 1) & 0xFFFFFFFF
+        self.last = x
+        self.eb.push(x)
+
+
+class NetReceiver(threading.Thread):
+    """Luồng nhận UDP: kiểm chữ ký rồi giao gói cho đúng nguồn. mix() trộn mọi nguồn cho card phát."""
+
+    def __init__(self, log, out_rate):
         super().__init__(daemon=True)
         self.log = log
-        self.eb = eb
+        self.out_rate = out_rate
+        self.limiter = Limiter(out_rate, LIMITER_CEILING_DB, LIMITER_RELEASE_MS)
+        self.streams = {}                         # số luồng → InStream; thay cả dict khi đổi, khỏi cần khoá
         self.sock = None
         self.session = None
-        self.expect = None
-        self.last_pkt = None
         self.last_rx = 0.0
         self.received = 0
-        self.lost = 0
-        self.late = 0
         self.bad = 0
-        self.sender = None
         self.fault = None
         self.alive = True
         self.out_name = ""
         self.peer = None
         self.peer_t = 0.0
-        self.fade_down = np.linspace(1.0, 0.0, PACKET_FRAMES, dtype=np.float32)[:, None]
-        self.fade_up = np.linspace(0.0, 1.0, 96, dtype=np.float32)[:, None]
+
+    def set_output(self, name, rate):
+        self.out_name = name
+        if rate != self.out_rate:
+            self.out_rate = rate
+            self.limiter = Limiter(rate, LIMITER_CEILING_DB, LIMITER_RELEASE_MS)
+        self.streams = {}
+
+    def mix(self, n):
+        out = None
+        for s in list(self.streams.values()):
+            y = s.eb.pull(n)
+            if y is not None:
+                out = y if out is None else out + y
+        if out is None:
+            return np.zeros((n, STREAM_CHANNELS), np.float32)
+        return self.limiter.process(out)
+
+    def prune(self, now):
+        """Nguồn im hẳn 10 giây (tắt game, bỏ tick app) → bỏ khỏi bàn trộn."""
+        old = [k for k, s in self.streams.items() if now - s.eb.last_push_t > 10.0]
+        if old:
+            self.streams = {k: s for k, s in self.streams.items() if k not in old}
 
     def open(self):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -969,7 +1003,7 @@ class NetReceiver(threading.Thread):
         self.sock = s
 
     def run(self):
-        hs = HEADER.size
+        mmcss_boost()
         while self.alive:
             try:
                 if self.sock is None:
@@ -980,6 +1014,8 @@ class NetReceiver(threading.Thread):
             except ConnectionResetError:          # lỗi ICMP vặt của Windows với UDP
                 continue
             except OSError as e:                  # mạng chập chờn / đổi IP: mở lại socket
+                if not self.alive:
+                    return
                 self.fault = repr(e)
                 try:
                     if self.sock:
@@ -990,62 +1026,40 @@ class NetReceiver(threading.Thread):
                 time.sleep(1.0)
                 continue
             try:
-                if ALLOWED_SENDER_IP and addr[0] != ALLOWED_SENDER_IP:
-                    continue
-                if not signed_ok(data):           # máy lạ: bỏ, không đụng tới bộ đệm
-                    self.bad += 1
-                    continue
-                data = data[:-TAG]
-                if data[:4] == HELLO:             # Máy A chào: ghi tên và trả lời
-                    self.peer, self.peer_t = _peer_msg(data[4:]), time.monotonic()
-                    b = REPLY + json.dumps({"host": socket.gethostname(), "out": self.out_name}).encode("utf-8")
-                    self.sock.sendto(b + sign(b), addr)
-                    continue
-                if len(data) < hs:
-                    self.bad += 1
-                    continue
-                magic, session, seq, frames, _flags = HEADER.unpack_from(data)
-                if magic != MAGIC or len(data) != hs + frames * 4:
-                    self.bad += 1
-                    continue
-                pcm = np.frombuffer(data, "<i2", offset=hs).reshape(-1, 2)
-                x = pcm.astype(np.float32) * (OUTPUT_GAIN / 32768.0)
-                self.last_rx = time.monotonic()
-                if session != self.session:       # sender vừa khởi động lại
-                    if self.session is not None:
-                        self.log.info("Sender khởi động lại (phiên mới) → đặt lại bộ đệm")
-                    else:
-                        self.log.info("Bắt đầu nhận từ %s", addr[0])
-                    self.session = session
-                    self.sender = addr[0]
-                    self.expect = None
-                    self.eb.reset()
-                if self.expect is not None:
-                    gap = (seq - self.expect) & 0xFFFFFFFF
-                    if gap >= 0x80000000:          # gói cũ / trùng / đến muộn → bỏ
-                        self.late += 1
-                        continue
-                    if gap > 0:
-                        self.lost += gap
-                        if gap <= CONCEAL_MAX_PACKETS and self.last_pkt is not None:
-                            # Lấp chỗ trống: gói trước đảo ngược thời gian (nối liền mạch,
-                            # không gãy sóng) + mờ dần về 0, phần còn lại im lặng.
-                            # Gói thật kế tiếp được fade-in 2 ms → không "tách"/"bụp".
-                            fill = self.last_pkt[::-1] * self.fade_down
-                            self.eb.push(fill)
-                            if gap > 1:
-                                self.eb.push(np.zeros(((gap - 1) * len(fill), 2), np.float32))
-                            x = x.copy()
-                            f = min(len(x), len(self.fade_up))
-                            x[:f] *= self.fade_up[:f]
-                        # mất nhiều hơn: bộ đệm tự fade/đệm lại, không chèn gì
-                self.expect = (seq + 1) & 0xFFFFFFFF
-                self.last_pkt = x
-                self.eb.push(x)
-                self.received += 1
+                self.handle(data, addr)
             except Exception as e:                # noqa: BLE001 — gói hỏng không làm chết luồng
                 self.bad += 1
                 self.fault = repr(e)
+
+    def handle(self, data, addr):
+        if (ALLOWED_SENDER_IP and addr[0] != ALLOWED_SENDER_IP) or not signed_ok(data):
+            self.bad += 1                         # máy lạ: bỏ, không đụng tới bộ đệm
+            return
+        data = data[:-TAG]
+        if data[:4] == HELLO:                     # Máy A chào: ghi tên và trả lời
+            self.peer, self.peer_t = _peer_msg(data[4:]), time.monotonic()
+            b = REPLY + json.dumps({"host": socket.gethostname(), "v": PROTO, "out": self.out_name}).encode("utf-8")
+            self.sock.sendto(b + sign(b), addr)
+            return
+        magic, session, seq, frames, sid, rate = HEADER.unpack_from(data)
+        if magic != MAGIC or len(data) != HEADER.size + frames * 4 or sid >= MAX_STREAMS \
+                or not 8000 <= rate <= 384000:
+            self.bad += 1
+            return
+        x = np.frombuffer(data, "<i2", offset=HEADER.size).reshape(-1, 2).astype(np.float32)
+        x *= OUTPUT_GAIN / 32768.0
+        self.last_rx = time.monotonic()
+        self.received += 1
+        if session != self.session:               # sender vừa khởi động lại
+            self.log.info("Bắt đầu nhận từ %s", addr[0])
+            self.session = session
+            self.streams = {}
+        s = self.streams.get(sid)
+        if s is None or s.rate != rate:
+            s = InStream(rate, self.out_rate)
+            self.streams = {**self.streams, sid: s}
+            self.log.info("Thêm nguồn %d (%d Hz)", sid, rate)
+        s.feed(seq, x)
 
 
 def find_output(p):
@@ -1071,22 +1085,13 @@ def run_receiver(log, state):
         if out_rate != STREAM_RATE:
             log.warning("Thiết bị đang ở %d Hz → tự resample. Nên đặt CABLE Input về 48000 Hz.", out_rate)
 
-        eb = state.get("eb")
-        if eb is None or eb.out_rate != out_rate:
-            eb = ElasticBuffer(STREAM_RATE, out_rate, STREAM_CHANNELS,
-                               margin_ms=JITTER_MARGIN_MS, max_margin_ms=MAX_MARGIN_MS,
-                               adaptive=ADAPTIVE_MARGIN)
-            state["eb"] = eb
-            if state.get("net"):
-                state["net"].eb = eb
-        if state.get("net") is None:
-            net = NetReceiver(log, eb)
+        net = state.get("net")
+        if net is None:
+            net = NetReceiver(log, out_rate)
             net.open()                            # báo lỗi ngay nếu cổng bị chiếm
             net.start()
             state["net"] = net
-        net = state["net"]
-        net.out_name = dev["name"]
-        eb.reset()
+        net.set_output(dev["name"], out_rate)
 
         cb_state = {"t": time.monotonic(), "error": None}
         silence = {"b": bytes(4 * dev_ch * 4096)}
@@ -1098,9 +1103,9 @@ def run_receiver(log, state):
                 if mmcss_o["h"] is None:
                     mmcss_o["h"] = mmcss_boost() or True
                 cb_state["t"] = time.monotonic()
-                y = eb.pull(frame_count)
+                y = net.mix(frame_count)
                 if dev_ch == 2:
-                    return (y.astype(np.float32, copy=False).tobytes(), pyaudio.paContinue)
+                    return (y.tobytes(), pyaudio.paContinue)
                 full = np.zeros((frame_count, dev_ch), np.float32)
                 full[:, :2] = y
                 return (full.tobytes(), pyaudio.paContinue)
@@ -1127,16 +1132,15 @@ def run_receiver(log, state):
         else:
             stream = p.open(**open_kw)
         stream.start_stream()
+        card_latency(stream, "out", log)
         log.info("Đang nghe UDP cổng %d", LISTEN_PORT)
 
-        last_stats = last_log = time.monotonic()
-        last_rx_count = net.received
+        last_log, last_rx_count = time.monotonic(), net.received
         waiting_logged = False
         while True:
-            time.sleep(0.25)
-            now = time.monotonic()
-            if STOP_EVENT.is_set():
+            if STOP_EVENT.wait(0.5):
                 return
+            now = time.monotonic()
             if cb_state["error"]:
                 raise Restart("Lỗi trong callback phát: " + cb_state["error"], "e_audio", cb_state["error"])
             if now - cb_state["t"] > 2.0 or not stream.is_active():
@@ -1150,20 +1154,18 @@ def run_receiver(log, state):
                 waiting_logged = True
             elif idle is not None and idle < 1.0:
                 waiting_logged = False
-            s = eb.stats()
-            _publish(role="receiver", connected=True, message="",
-                     remote=net.peer if net.peer and now - net.peer_t < PEER_TIMEOUT_S else None,
-                     pps=(net.received - last_rx_count) / max(now - last_stats, 1e-6),
-                     buffer_ms=s["fill_ms"], underruns=s["underruns"],
-                     lost=net.lost, receiving=(net.last_rx and now - net.last_rx < 1.0))
-            if now - last_stats >= STATS_EVERY_S:
-                rate = (net.received - last_rx_count) / (now - last_stats)
-                if now - last_log >= LOG_EVERY_S:
-                    last_log = now
-                    log.info(f"{rate:5.0f} gói/s | đệm {s['fill_ms']:5.1f} ms (biên {s['margin_ms']:.1f}) | "
-                          f"bù {s['ppm']:+5.0f} ppm | rách {s['underruns']} | tràn {s['overflows']} | "
-                          f"mất {net.lost} muộn {net.late} hỏng {net.bad}")
-                last_stats, last_rx_count = now, net.received
+            net.prune(now)
+            peer = net.peer if net.peer and now - net.peer_t < PEER_TIMEOUT_S else None
+            _publish(role="receiver", connected=True, message="", remote=peer, app_error=version_note(peer))
+            if now - last_log >= LOG_EVERY_S:
+                parts = []
+                for k, src in sorted(net.streams.items()):
+                    q = src.eb.stats()
+                    parts.append("nguồn %d: đệm %.1f ms (biên %.1f) bù %+.0f ppm rách %d tràn %d mất %d muộn %d" % (
+                        k, q["fill_ms"], q["margin_ms"], q["ppm"], q["underruns"], q["overflows"], src.lost, src.late))
+                log.info("%.0f gói/s | hỏng %d | %s", (net.received - last_rx_count) / (now - last_log), net.bad,
+                         " | ".join(parts) or "chưa có nguồn")
+                last_log, last_rx_count = now, net.received
     finally:
         if stream is not None:
             try:

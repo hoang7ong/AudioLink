@@ -80,14 +80,17 @@ def root_pids(procs, names):
 
 
 def list_audio_apps():
-    """Tên exe đang mở phiên âm thanh, để hiện trong ô chọn."""
+    """Tên exe đang mở phiên âm thanh, để hiện trong ô chọn.
+    Chỉ lấy số PID từ Windows Audio rồi tra tên trong danh sách tiến trình của hệ thống, KHÔNG mở
+    tiến trình nào (thuộc tính .Process của pycaw thì có mở, kể cả game, nên không dùng)."""
     try:
         import comtypes
         comtypes.CoInitialize()      # pywebview gọi mỗi hàm ở một luồng mới
         from pycaw.pycaw import AudioUtilities
-        names = {s.Process.name().lower() for s in AudioUtilities.GetAllSessions() if s.Process}
-        return sorted(names - {"audiolink.exe", "pythonw.exe", "python.exe"})
-    except Exception:
+        pids = {int(s.ProcessId or 0) for s in AudioUtilities.GetAllSessions()}
+        names = {exe for pid, _, exe in list_processes() if pid and pid in pids}
+        return sorted(names - {"audiolink.exe", "pythonw.exe", "python.exe", "[system process]", "system"})
+    except Exception:                # noqa: BLE001
         return []
 
 
@@ -269,15 +272,14 @@ class ProcessCapture(threading.Thread):
                 k.CloseHandle(ev)
 
 
-class AppMixer:
-    """Theo dõi các app được chọn, tự mở/đóng luồng thu và trộn lại."""
+class AppCaptures:
+    """Theo dõi các app được chọn, tự mở/đóng luồng thu. Mỗi app gửi đi bằng một luồng riêng."""
     SCAN_S = 3.0
 
-    def __init__(self, get_names, make_buffer, log, boost=None):
-        self.get_names, self.make_buffer, self.log, self.boost = get_names, make_buffer, log, boost
-        self.caps = {}               # pid → (ProcessCapture, buffer)
+    def __init__(self, get_names, ids, make_push, log, boost=None):
+        self.get_names, self.ids, self.make_push, self.log, self.boost = get_names, ids, make_push, log, boost
+        self.caps = {}               # pid → (ProcessCapture, số luồng)
         self.retry = {}              # pid → thời điểm được thử lại
-        self.bufs = ()
         self.error = ""
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._watch, daemon=True)
@@ -292,9 +294,12 @@ class AppMixer:
         self._stop.set()
         if self._t.is_alive():
             self._t.join(3)
-        for c, _ in list(self.caps.values()):
+        caps = [c for c, _ in self.caps.values()]
+        for c in caps:
             c.stop_flag.set()
-        self.caps, self.bufs = {}, ()
+        for c in caps:
+            c.join(1)
+        self.caps = {}
 
     def _watch(self):
         while not self._stop.is_set():
@@ -314,6 +319,7 @@ class AppMixer:
                 self.retry[pid] = (now + 15, ["e_app", "%s (%s)" % (c.name_, c.error)])
             if pid not in roots or not c.is_alive():
                 c.stop_flag.set()
+                c.join(1)            # chờ dừng hẳn rồi mới dùng lại số luồng của nó
                 del self.caps[pid]
         self.retry = {p: v for p, v in self.retry.items() if p in roots}
         for pid, exe in roots.items():
@@ -323,16 +329,12 @@ class AppMixer:
                 err = self.retry[pid][1]
                 if now < self.retry[pid][0]:
                     continue
-            b = self.make_buffer()
-            c = ProcessCapture(pid, exe, b.push, self.boost)
-            self.caps[pid] = (c, b)
+            used = {sid for _, sid in self.caps.values()}
+            sid = next((i for i in self.ids if i not in used), None)
+            if sid is None:
+                break
+            c = ProcessCapture(pid, exe, self.make_push(sid), self.boost)
+            self.caps[pid] = (c, sid)
             c.start()
-            self.log.info("Thu riêng %s (PID %d)", exe, pid)
+            self.log.info("Thu riêng %s (PID %d), luồng %d", exe, pid, sid)
         self.error = err
-        self.bufs = tuple(b for _, b in self.caps.values())
-
-    def pull(self, n):
-        out = np.zeros((n, CH), np.float32)
-        for b in self.bufs:
-            out += b.pull(n)
-        return out

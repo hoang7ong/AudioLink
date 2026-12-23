@@ -34,6 +34,10 @@ Closing the window keeps AudioLink running in the system tray. To quit, right-cl
 3. Mute the capture card in the Audio Mixer so the sound isn't doubled.
 4. If audio and video don't line up, adjust **Sync Offset** for CABLE Output.
 
+## Games and anti-cheat
+
+AudioLink uses the standard Windows audio APIs (WASAPI). It does not inject into games, hook them, read their memory or install a driver. VB-Cable is a driver, but it is only needed on the streaming PC, so don't install it on the gaming PC.
+
 ## Troubleshooting
 
 | Problem | Try this |

@@ -306,7 +306,8 @@ class Api:
                 if p and p["ask"] and p["sid"] != asked:
                     asked = p["sid"]
                     self._show()
-                w.evaluate_js("if(window.refresh)refresh();0")
+                if w.native.Visible:          # đang ẩn thì khỏi vẽ, lúc hiện lại giao diện tự cập nhật
+                    w.evaluate_js("if(window.refresh)refresh();0")
             except Exception:                 # noqa: BLE001 — cửa sổ chưa mở xong / đang đóng
                 pass
 
@@ -356,10 +357,22 @@ class Api:
             self._window.minimize()
             return
         self._window.hide()
+        self._sleep()
         if not self._cfg["tray_tip"]:
             self._cfg["tray_tip"] = "1"
             self._save()
             self._on_ui(lambda: self._tray.tell(TRAY.get(self._cfg["lang"], TRAY["en"])[2]))
+
+    def _sleep(self):
+        """Đang ẩn: cho phần giao diện ngủ để nhả CPU và RAM. Hiện cửa sổ là tự thức."""
+        def go():
+            view = self._window.native.browser.webview
+            if not self._window.native.Visible and view.CoreWebView2 is not None:
+                view.CoreWebView2.TrySuspendAsync()
+        try:
+            self._on_ui(go)
+        except Exception as e:                # noqa: BLE001
+            self._log.info("Giao diện không ngủ được: %s", e)
 
     def _on_ui(self, fn):
         from System import Action
@@ -574,6 +587,9 @@ def main():
         threading.Thread(target=api._listen, args=(lock,), daemon=True).start()
         if auto and api._tray is not None:    # bật cùng Windows: nằm yên ở khay
             win.hide()
+            nap = threading.Timer(20, api._sleep)
+            nap.daemon = True
+            nap.start()                       # chờ giao diện nạp xong đã
         if probe:
             threading.Thread(target=_probe_window, args=(api, probe), daemon=True).start()
 
