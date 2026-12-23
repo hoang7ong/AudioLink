@@ -36,6 +36,9 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" Output/AudioLink-Setup.exe --clobber
           else
-            gh release create "$tag" Output/AudioLink-Setup.exe --target "$GITHUB_SHA" \
+            # A build with warnings becomes a pre-release, so installed apps are not offered it
+            pre=""
+            if grep -q "CANH BAO" build-log.txt; then pre="--prerelease"; fi
+            gh release create "$tag" Output/AudioLink-Setup.exe --target "$GITHUB_SHA" $pre \
               --title "AudioLink $APP_VERSION" --notes-file .github/release-notes.md
           fi

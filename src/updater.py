@@ -3,7 +3,7 @@
 updater.py — hỏi bản mới, tải và cài khi người dùng bấm.
 
 Không có luồng chạy nền: chỉ hỏi GitHub khi giao diện gọi check(), mà giao diện chỉ gọi lúc
-cửa sổ đang mở. Bản mới lấy từ kho công khai chỉ chứa bộ cài.
+cửa sổ đang mở. Bản có cảnh báo khi build được đánh dấu pre-release nên app không thấy.
 """
 
 import hashlib
@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.request
 
-REPO = "hoang7ong/AudioLink-releases"
+REPO = "hoang7ong/AudioLink"
 LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 SETUP_NAME = "AudioLink-Setup.exe"
 CHECK_EVERY_S = 6 * 3600
