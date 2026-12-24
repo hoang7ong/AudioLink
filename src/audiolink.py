@@ -30,10 +30,10 @@ OUTPUT_GAIN = 1.0                # [receiver]
 MIC_ENABLED = True               # [sender] False = chỉ gửi tiếng máy
 MIC_DEVICE_NAME = "Maonocaster"  # [sender] "" = mic mặc định
 MIC_CHANNEL = "auto"             # [sender] auto|left|right|stereo
-LOOPBACK_DEVICE_NAME = ""        # [sender] "" = loa mặc định; ghim "Maono" nếu đã lắp card rời
+LOOPBACK_DEVICE_NAME = ""        # [sender] "" = mọi loa; ghi tên một loa thì chỉ gửi tiếng ra loa đó
 
 # --- NGUỒN TIẾNG MÁY ---
-# "all"    = gửi TẤT CẢ tiếng ra loa/tai nghe (mặc định, đã test kỹ).
+# "all"    = gửi TẤT CẢ tiếng của máy, dù app phát ra loa nào (mặc định).
 # "custom" = chỉ gửi tiếng các app trong APP_LIST (vd cs2.exe, chrome.exe), bỏ Discord.
 #            Nhớ theo TÊN EXE: tắt/mở lại app hay khởi động lại máy vẫn tự gửi.
 #            Lỗi/không hỗ trợ → báo lỗi, KHÔNG tự gửi tất cả.
@@ -740,12 +740,19 @@ def parse_app_list(s):
     return [a.strip().lower() for a in str(s).replace(";", ",").split(",") if a.strip()]
 
 
+# Cách thu "tất cả": None là thu thẳng từ các app, nên app phát ra loa nào cũng được. Nếu Windows không làm được
+# thì là tên loa cần nghe, "" là loa mặc định. App đặt lại None mỗi lần bắt đầu gửi.
+ALL_VIA = None
+SILENT_S, LOUD = 3.0, 0.001              # im lâu thế này mà có loa đang phát to hơn mức này là thu nhầm chỗ
+
+
 def find_loopback(p, log):
-    if LOOPBACK_DEVICE_NAME:
+    want = LOOPBACK_DEVICE_NAME or ALL_VIA
+    if want:
         for d in p.get_loopback_device_info_generator():
-            if LOOPBACK_DEVICE_NAME.lower() in d["name"].lower():
+            if want.lower() in d["name"].lower():
                 return d
-        log.warning("Không thấy loopback chứa '%s' → dùng loa mặc định", LOOPBACK_DEVICE_NAME)
+        log.warning("Không thấy loopback chứa '%s' → dùng loa mặc định", want)
     try:
         return p.get_default_wasapi_loopback()
     except Exception:
@@ -788,11 +795,15 @@ def card_latency(stream, kind, log):
 
 
 def run_sender(tx, log):
+    global ALL_VIA
     p = pyaudio.PyAudio()
     streams = []
     seen = {}                                # nguồn → lần cuối có tiếng tới
     fault = []
     apps = None                              # có giá trị khi chỉ gửi các app được chọn
+    every = None                             # luồng thu mọi app cùng lúc
+    heard = [time.monotonic()]               # lần cuối "tất cả" có tiếng thật, không phải số 0
+    loop_name, ask_at, wrong, quiet = "", 0.0, 0, ""
 
     def open_input(dev, channels, sid, gain, to_stereo):
         out = OutStream(tx, sid, int(dev["defaultSampleRate"]), gain)
@@ -827,20 +838,36 @@ def run_sender(tx, log):
                         "(kiểm tra lại dây cắm hoặc chọn mic khác)", MIC_DEVICE_NAME)
             retry_at = time.monotonic() + 60
 
+        import proc_capture
         keepalive = False
         if AUDIO_SOURCE == "custom":
-            import proc_capture
             apps = proc_capture.AppCaptures(
                 lambda: parse_app_list(APP_LIST), range(S_APP, MAX_STREAMS),
                 lambda sid: OutStream(tx, sid, proc_capture.RATE, GAME_VOLUME).send, log, mmcss_boost)
             apps.start()
+        elif not LOOPBACK_DEVICE_NAME and ALL_VIA is None and proc_capture.available():
+            send = OutStream(tx, S_ALL, proc_capture.RATE, GAME_VOLUME).send
+
+            def on_every(x):
+                if x.any():
+                    heard[0] = time.monotonic()
+                send(x)
+            every = proc_capture.ProcessCapture(os.getpid(), "tất cả", on_every, mmcss_boost, others=True)
+            every.start()
+            log.info("Thu mọi app, không phụ thuộc loa")
         else:
             loop_dev = find_loopback(p, log)
             if loop_dev is None:
                 raise Restart("Không tìm thấy thiết bị loopback (chưa có loa/tai nghe?)", "e_noout")
             log.info("Loopback: %s (%d Hz, %d kênh)", loop_dev["name"], loop_dev["defaultSampleRate"],
                      loop_dev["maxInputChannels"])
-            open_input(loop_dev, int(loop_dev["maxInputChannels"]), S_ALL, GAME_VOLUME, downmix_to_stereo)
+            loop_name = loop_dev["name"]
+
+            def on_loop(x):
+                if x.any():
+                    heard[:] = [time.monotonic(), True]
+                return downmix_to_stereo(x)
+            open_input(loop_dev, int(loop_dev["maxInputChannels"]), S_ALL, GAME_VOLUME, on_loop)
             # Loopback ngừng đưa dữ liệu khi không app nào phát tiếng: phát "im lặng tuyệt đối" ra
             # chính loa đó để giữ nhịp đều. Đây là SỐ 0, không phải tiếng mic → không lặp giọng.
             spk = find_speaker_of(p, loop_dev)
@@ -878,6 +905,23 @@ def run_sender(tx, log):
                 raise Restart("Micro ngừng gửi dữ liệu (rút dây / đổi thiết bị?)", "e_devstop")
             if keepalive and now - seen[S_ALL] > 5.0:
                 raise Restart("Loopback ngừng chạy", "e_devstop")
+            if every is not None and not every.is_alive():
+                log.warning("Không thu được mọi app (%s) → nghe từ loa", every.error)
+                ALL_VIA = ""
+                return
+            if apps is None and now - heard[0] > SILENT_S and now >= ask_at and not (LOOPBACK_DEVICE_NAME and heard[1:]):
+                ask_at = now + 2.0
+                try:
+                    name, level = proc_capture.loudest_output()
+                except Exception as e:       # noqa: BLE001 — không hỏi được thì cứ thu như đang thu
+                    log.warning("Không đọc được mức tiếng của loa: %r", e)
+                    name, level, ask_at = "", 0.0, now + 600
+                wrong = wrong + 1 if level > LOUD and name != ALL_VIA and (every is not None or name not in loop_name) else 0
+                quiet = ["e_quiet", name] if LOOPBACK_DEVICE_NAME and wrong >= 3 else ""
+                if wrong >= 3 and not quiet:
+                    log.warning("Đang im nhưng loa '%s' có tiếng → nghe từ loa đó", name)
+                    ALL_VIA = name
+                    return
             if any(not s.is_active() for s in streams):
                 raise Restart("Một luồng âm thanh đã dừng", "e_devstop")
             if retry_at is not None and now > retry_at:
@@ -888,7 +932,7 @@ def run_sender(tx, log):
                      "mic": mic_dev["name"] if mic_dev is not None else "@off"}, now)
             peer = tx.remote(now)
             _publish(role="sender", connected=True, message="", remote=peer,
-                     app_error=version_note(peer) or (apps.error if apps is not None else ""))
+                     app_error=version_note(peer) or (apps.error if apps is not None else "" if heard[1:] else quiet))
             if now - last_log >= LOG_EVERY_S:
                 peaks, tx.peak = dict(tx.peak), {}
                 level = " · ".join("%s %.0f dB" % ({S_MIC: "mic", S_ALL: "máy"}.get(k, "app%d" % k), db(v))
@@ -898,6 +942,9 @@ def run_sender(tx, log):
     finally:
         if apps is not None:
             apps.stop()
+        if every is not None:
+            every.stop_flag.set()
+            every.join(1)
         for s in streams:
             try:
                 s.stop_stream()

@@ -362,6 +362,7 @@ class Api:
         A.AUDIO_SOURCE, A.APP_LIST = c["source"], c["apps"]
         A.OUTPUT_DEVICE_NAME, A.JITTER_MARGIN_MS = c["out"] or "CABLE Input", float(c["margin"])
         A.LISTEN_PORT = A.UDP_PORT
+        A.ALL_VIA = None                      # thử lại cách thu tốt nhất
         A.STOP_EVENT.clear()
         A.STATUS.clear()
         A.apply_priority(c["role"])
@@ -555,6 +556,16 @@ def _probe_window(api, path):
         _wake(); state("mo-lai-hien", True)
         api._on_ui(form.Close); state("Alt-F4-an", False)
         api._show(); state("hien", True)
+        import proc_capture
+        c = proc_capture.ProcessCapture(os.getpid(), "all", lambda x: None, others=True)
+        c.start()
+        c.join(2)                             # máy build không có loa nên chỉ xem Windows có cho mở không
+        steps.append("thu-tat-ca=%s" % ("ok" if c.is_alive() else "khong(%s)" % c.error))
+        c.stop_flag.set()
+        try:
+            steps.append("do-loa=%r" % (proc_capture.loudest_output(),))
+        except Exception as e:                # noqa: BLE001
+            steps.append("do-loa=khong(%r)" % e)
         with updater.open_url("https://github.com/robots.txt") as r:
             steps.append("mang=%s" % ("ok" if r.status == 200 else "SAI"))
     except BaseException:                     # noqa: BLE001

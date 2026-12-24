@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-proc_capture.py — thu tiếng theo TỪNG ỨNG DỤNG (WASAPI Process Loopback).
+proc_capture.py — thu tiếng theo TỪNG ỨNG DỤNG, hoặc mọi ứng dụng cùng lúc (WASAPI Process Loopback).
 
 Chỉ dùng API công khai của Windows: không đọc bộ nhớ, không chèn mã vào game.
 Danh sách nhớ theo TÊN EXE; app tắt/mở lại thì tự thu lại.
@@ -106,6 +106,24 @@ def list_devices():
     return out
 
 
+def loudest_output():
+    """→ (tên loa đang phát to nhất, mức 0 đến 1), ("", 0) nếu mọi loa đều im"""
+    import comtypes
+    from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+    try:
+        comtypes.CoInitialize()
+    except OSError:                  # luồng này đã khởi tạo COM theo kiểu khác, vẫn dùng được
+        pass
+    best = ("", 0.0)
+    for d in AudioUtilities.GetAllDevices():
+        if getattr(d.state, "value", d.state) == 1 and d.FriendlyName and not d.id.startswith("{0.0.1."):
+            meter = d._dev.Activate(IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None)
+            peak = float(meter.QueryInterface(IAudioMeterInformation).GetPeakValue())
+            if peak > best[1]:
+                best = (d.FriendlyName, peak)
+    return best
+
+
 def available():
     try:
         return sys.getwindowsversion().build >= 19041
@@ -191,8 +209,9 @@ class _Handler:
         del _Handler._alive[:-64]
 
 
-def _activate(pid):
-    params = ACTIVATION_PARAMS(1, pid, 0)     # process loopback, gồm cả tiến trình con
+def _activate(pid, others=False):
+    # process loopback: 0 là chỉ tiến trình này và con của nó, 1 là mọi tiến trình TRỪ chúng
+    params = ACTIVATION_PARAMS(1, pid, int(others))
     pv = PROPVARIANT_BLOB(65, 0, 0, 0, ctypes.sizeof(params), ctypes.addressof(params))
     fn = ctypes.WinDLL("mmdevapi").ActivateAudioInterfaceAsync
     fn.restype = c_long
@@ -214,10 +233,11 @@ def _activate(pid):
 
 
 class ProcessCapture(threading.Thread):
-    """Thu một app (kèm tiến trình con) → gọi push(float32 [n, 2]) ở 48 kHz."""
+    """Thu một app (kèm tiến trình con) → gọi push(float32 [n, 2]) ở 48 kHz. others: thu mọi app khác, trừ nó."""
 
-    def __init__(self, pid, name, push, boost=None):
+    def __init__(self, pid, name, push, boost=None, others=False):
         super().__init__(daemon=True)
+        self.others = others
         self.pid, self.name_, self.push, self.boost = pid, name, push, boost
         self.stop_flag = threading.Event()
         self.error = None
@@ -235,7 +255,7 @@ class ProcessCapture(threading.Thread):
         k = _kernel32()
         client = cap = ev = None
         try:
-            client = _activate(self.pid)
+            client = _activate(self.pid, self.others)
             fmt = WAVEFORMATEX(3, CH, RATE, RATE * CH * 4, CH * 4, 32, 0)
             # LOOPBACK | EVENTCALLBACK | AUTOCONVERTPCM
             _ok(_call(client, 3, (c_uint32, c_uint32, ctypes.c_int64, ctypes.c_int64, c_void_p, c_void_p),
