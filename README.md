@@ -18,10 +18,9 @@ Send game audio and your microphone from a gaming PC to a streaming PC over your
 
 ## Install
 
-1. On the **streaming PC**, install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) and restart.
-2. Run `AudioLink-Setup.exe` on **both PCs**. Installing for all users also opens the Windows firewall for you.
-3. Open AudioLink on both PCs and press **Connect** on one of them.
-4. Check that both PCs show the same code, then press **Confirm** on the other PC within 30 seconds.
+1. Run `AudioLink-Setup.exe` on **both PCs**. Installing for all users also opens the Windows firewall for you.
+2. Open AudioLink on both PCs and press **Connect** on one of them.
+3. Check that both PCs show the same code, then press **Confirm** on the other PC within 30 seconds.
 
 You only pair once.
 
@@ -34,13 +33,14 @@ When the window is open, AudioLink checks for a new version. Press **Update avai
 ## Set up OBS
 
 1. Set **Settings → Audio → Sample Rate** to 48 kHz.
-2. Add an **Audio Input Capture** source and choose **CABLE Output**.
+2. Add an **Application Audio Capture** source and choose AudioLink. You will also hear the audio on the streaming PC.
+   To keep it silent there, install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (optional), then add **Audio Input Capture** with **CABLE Output** instead.
 3. Mute the capture card in the Audio Mixer so the sound isn't doubled.
-4. If audio and video don't line up, adjust **Sync Offset** for CABLE Output.
+4. If audio and video don't line up, adjust **Sync Offset** for that source.
 
 ## Games and anti-cheat
 
-AudioLink uses the standard Windows audio APIs (WASAPI). It does not inject into games, hook them, read their memory or install a driver. VB-Cable is a driver, but it is only needed on the streaming PC, so don't install it on the gaming PC.
+AudioLink uses the standard Windows audio APIs (WASAPI). It does not inject into games, hook them, read their memory or install a driver. VB-Cable is a driver. It is optional and only useful on the streaming PC, so don't install it on the gaming PC.
 
 ## Troubleshooting
 
@@ -50,6 +50,10 @@ AudioLink uses the standard Windows audio APIs (WASAPI). It does not inject into
 | CABLE Input is missing | Extract the VB-Cable zip, run `VBCABLE_Setup_x64.exe` as administrator, then restart the streaming PC. |
 | Crackling | On the streaming PC, raise **Anti-crackle buffer** to 4 or 5 ms. |
 | You hear yourself twice | In Windows, turn off **Listen to this device** for your microphone. |
+
+## Privacy
+
+No accounts, analytics or servers. Audio stays on your local network. See the [privacy policy](docs/privacy.md).
 
 ## Build from source
 

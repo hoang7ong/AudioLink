@@ -12,6 +12,7 @@ import threading
 
 import audiolink as A
 import link as L
+import msstore
 import updater
 
 APP_DIR = A._app_dir()                       # nơi lưu cấu hình, máy đã ghép, nhật ký
@@ -39,6 +40,11 @@ def _run_command():
 
 
 def is_autostart():
+    if msstore.PACKAGED:
+        try:
+            return msstore.autostart()
+        except Exception:                    # noqa: BLE001 — Windows không trả lời thì coi như đang tắt
+            return False
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -49,6 +55,12 @@ def is_autostart():
 
 
 def set_autostart(on):
+    if msstore.PACKAGED:
+        try:
+            msstore.set_autostart(on)
+        except Exception:                    # noqa: BLE001
+            pass
+        return
     try:
         import winreg
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -87,9 +99,9 @@ def local_ip():
 FIELDS = {
     "role": ("DEFAULT", "role", ""), "ip": ("DEFAULT", "peer_ip", ""),
     "lang": ("DEFAULT", "language", "en"),
-    "loop": ("sender", "loopback_device_name", ""), "mic": ("sender", "mic_device_name", "Maonocaster"),
+    "loop": ("sender", "loopback_device_name", ""), "mic": ("sender", "mic_device_name", ""),
     "source": ("sender", "audio_source", "all"), "apps": ("sender", "app_list", ""),
-    "out": ("receiver", "output_device_name", "CABLE Input"), "margin": ("receiver", "jitter_margin_ms", "2"),
+    "out": ("receiver", "output_device_name", ""), "margin": ("receiver", "jitter_margin_ms", "2"),
     "tray_tip": ("DEFAULT", "tray_tip_shown", ""),
     "skip": ("DEFAULT", "skip_version", ""),
 }
@@ -164,7 +176,7 @@ class Api:
         self._ask = None
         self._tray = None
         self._quitting = False
-        self._up = updater.Updater(VERSION, APP_DIR, self._log,
+        self._up = updater.Updater("" if msstore.PACKAGED else VERSION, APP_DIR, self._log,
                                    before=lambda: self._tray_visible(False), failed=lambda: self._tray_visible(True))
         self._push = threading.Event()
         self._cfg = self._load()
@@ -270,7 +282,7 @@ class Api:
         return bool(form.Visible) and "Minimized" not in str(form.WindowState)
 
     def _update_state(self, state):
-        return dict(state, skipped=bool(state["version"]) and state["version"] == self._cfg["skip"])
+        return dict(state, store=msstore.PACKAGED, current=VERSION, skipped=bool(state["version"]) and state["version"] == self._cfg["skip"])
 
     def check_update(self, force=False):
         return self._update_state(self._up.check(bool(force)) if self._looking() else self._up.state())
@@ -360,7 +372,7 @@ class Api:
         A.ROLE = c["role"]
         A.LOOPBACK_DEVICE_NAME, A.MIC_DEVICE_NAME, A.MIC_ENABLED = c["loop"], c["mic"], bool(c["mic"])
         A.AUDIO_SOURCE, A.APP_LIST = c["source"], c["apps"]
-        A.OUTPUT_DEVICE_NAME, A.JITTER_MARGIN_MS = c["out"] or "CABLE Input", float(c["margin"])
+        A.OUTPUT_DEVICE_NAME, A.JITTER_MARGIN_MS = c["out"], float(c["margin"])
         A.LISTEN_PORT = A.UDP_PORT
         A.ALL_VIA = None                      # thử lại cách thu tốt nhất
         A.STOP_EVENT.clear()
@@ -566,6 +578,13 @@ def _probe_window(api, path):
             steps.append("do-loa=%r" % (proc_capture.loudest_output(),))
         except Exception as e:                # noqa: BLE001
             steps.append("do-loa=khong(%r)" % e)
+        if msstore.PACKAGED:                    # tools/msix.py: đang chạy như bản cài từ Store
+            steps.append("ghi=%s" % ("ok" if os.path.exists(INI) or not api._save() and os.path.exists(INI) else "SAI"))
+            try:
+                on, off = msstore.set_autostart(True), msstore.set_autostart(False)
+                steps.append("mo-cung-windows=%s/%s tu-mo=%s" % (on, off, msstore.opened_by_windows()))
+            except Exception as e:            # noqa: BLE001
+                steps.append("mo-cung-windows=SAI(%r)" % e)
         with updater.open_url("https://github.com/robots.txt") as r:
             steps.append("mang=%s" % ("ok" if r.status == 200 else "SAI"))
     except BaseException:                     # noqa: BLE001
@@ -613,6 +632,11 @@ def main():
     with open(HTML, encoding="utf-8") as f:
         html = f.read()
     auto = "--autostart" in sys.argv
+    if msstore.PACKAGED:
+        try:
+            auto = msstore.opened_by_windows()
+        except Exception:                     # noqa: BLE001 — không biết thì cứ mở cửa sổ
+            pass
     probe = sys.argv[-1] if "--selftest-window" in sys.argv else None
     lock = A.single_instance(LOCK_PORT)       # không mở trùng 2 cửa sổ
     if lock is None:
@@ -621,7 +645,8 @@ def main():
         return
     try:
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        if not msstore.PACKAGED:                # trong gói thì Windows đã biết app là ai
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     except Exception:                         # noqa: BLE001
         pass
     api = Api()

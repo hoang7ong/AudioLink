@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+import msix
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(ROOT, "build-log.txt")
 EXE = os.path.join(ROOT, "dist", "AudioLink", "AudioLink.exe")
@@ -76,6 +78,8 @@ def build_exe():
             "-r", os.path.join("tools", "requirements.txt"), "pyinstaller"]):
         raise Fail("Cai thu vien that bai")
 
+    # chỉ bản Store cần: thiếu thì vẫn ra bộ cài thường
+    winrt = run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check"] + msix.WINRT) == 0
     say("[2/3] Dong goi AudioLink.exe (1-3 phut)...")
     if os.path.exists(EXE):
         try:
@@ -84,7 +88,7 @@ def build_exe():
             raise Fail("AudioLink.exe dang chay. Tat app roi thu lai")
     # dạng thư mục: mở nhanh, chỉ một tiến trình, không bung file ra thư mục tạm mỗi lần chạy
     # gọi qua "python -m" vì lệnh pyinstaller thường không có trong PATH
-    if run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noconsole", "--noupx",
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--noconsole", "--noupx",
             "--name", "AudioLink", "--specpath", "build",
             "--version-file", version_file(), "--exclude-module", "tkinter",
             "--icon", os.path.join(ROOT, "src", "audiolink.ico"),
@@ -93,8 +97,11 @@ def build_exe():
             "--add-data", app_version() + os.pathsep + ".",
             "--collect-all", "pyaudiowpatch", "--collect-all", "webview",
             "--hidden-import", "audiolink", "--hidden-import", "proc_capture", "--hidden-import", "link",
-            "--hidden-import", "updater", "--collect-data", "certifi",
-            os.path.join("src", "AudioLink.pyw")]) or not os.path.exists(EXE):
+            "--hidden-import", "updater", "--hidden-import", "msstore", "--collect-data", "certifi",
+            os.path.join("src", "AudioLink.pyw")]
+    extra = ["--collect-all", "winrt"] + [x for m in ("windows.foundation", "windows.foundation.collections", "windows.applicationmodel",
+                                                      "windows.applicationmodel.activation") for x in ("--hidden-import", "winrt." + m)]
+    if (not winrt or run(cmd[:-1] + extra + cmd[-1:])) and run(cmd) or not os.path.exists(EXE):      # vướng phần của Store thì bỏ nó
         raise Fail("Dong goi AudioLink.exe that bai")
     return selftest()
 
@@ -220,6 +227,11 @@ def main():
         build_setup()
         if CI:
             probe_update()
+        try:
+            if msix.build(run, say, os.path.dirname(EXE), VERSION) and CI:
+                msix.probe(run, say)
+        except Exception as e:        # noqa: BLE001 — bộ cài thường đã xong, đừng để bản Store làm hỏng
+            say("Store: SAI %r" % e)
     except Fail as e:
         print("\n----- cuoi build-log.txt -----\n" + tail().encode("ascii", "replace").decode())
         say("\n[X] %s" % e)

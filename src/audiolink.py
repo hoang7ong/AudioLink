@@ -39,7 +39,8 @@ LOOPBACK_DEVICE_NAME = ""        # [sender] "" = mọi loa; ghi tên một loa t
 #            Lỗi/không hỗ trợ → báo lỗi, KHÔNG tự gửi tất cả.
 AUDIO_SOURCE = "all"
 APP_LIST = ""                    # danh sách exe, cách nhau bằng dấu phẩy. Vd: "cs2.exe, chrome.exe"
-OUTPUT_DEVICE_NAME = "CABLE Input"  # [receiver] nơi OBS đọc tiếng ra
+OUTPUT_DEVICE_NAME = ""          # [receiver] nơi phát tiếng ra. "" = CABLE nếu đã cài, không thì loa mặc định
+CABLE = "CABLE Input"
 
 # --- CẤU HÌNH TRỄ (đây là phần quyết định độ trễ) ---
 # DEVICE_BLOCK_FRAMES: số khung mỗi lần card xử lý. 240 = 5 ms (thấp, mặc định an toàn),
@@ -1111,11 +1112,12 @@ class NetReceiver(threading.Thread):
 
 def find_output(p):
     api, devs = wasapi_devices(p)
-    for d in devs:
-        if d["maxOutputChannels"] > 0 and not d.get("isLoopbackDevice") \
-                and OUTPUT_DEVICE_NAME.lower() in d["name"].lower():
-            return d
-    return None
+    outs = [d for d in devs if d["maxOutputChannels"] > 0 and not d.get("isLoopbackDevice")]
+    want = (OUTPUT_DEVICE_NAME or CABLE).lower()
+    found = next((d for d in outs if want in d["name"].lower()), None)
+    if found is None and not OUTPUT_DEVICE_NAME:         # không có CABLE: phát ra loa, OBS thu riêng AudioLink cũng được
+        found = next((d for d in outs if d["index"] == api.get("defaultOutputDevice")), None)
+    return found
 
 
 def run_receiver(log, state):
@@ -1125,7 +1127,7 @@ def run_receiver(log, state):
         dev = find_output(p)
         if dev is None:
             raise Restart(f"Không tìm thấy thiết bị phát chứa '{OUTPUT_DEVICE_NAME}' "
-                          f"(đã cài VB-Audio Virtual Cable chưa?)", "e_nodev", OUTPUT_DEVICE_NAME)
+                          f"(đã cài VB-Audio Virtual Cable chưa?)", *(("e_nodev", OUTPUT_DEVICE_NAME) if OUTPUT_DEVICE_NAME else ("e_noout",)))
         out_rate = int(dev["defaultSampleRate"])
         dev_ch = int(dev["maxOutputChannels"])
         log.info("Phát vào: %s (%d Hz, %d kênh)", dev["name"], out_rate, dev_ch)
@@ -1184,6 +1186,8 @@ def run_receiver(log, state):
 
         last_log, last_rx_count = time.monotonic(), net.received
         waiting_logged = False
+        temporary = not OUTPUT_DEVICE_NAME and CABLE.lower() not in dev["name"].lower()      # đang phát tạm ra loa
+        look_at = last_log + 15
         while True:
             if STOP_EVENT.wait(0.5):
                 return
@@ -1195,6 +1199,16 @@ def run_receiver(log, state):
             if net.fault:
                 log.warning("Mạng: %s", net.fault)
                 net.fault = None
+            if temporary and now >= look_at:
+                look_at = now + 15
+                try:
+                    import proc_capture
+                    if any(CABLE.lower() in n.lower() for n in proc_capture.list_devices()["outs"]):
+                        log.info("Vừa thấy CABLE → chuyển sang CABLE")
+                        return
+                except Exception as e:           # noqa: BLE001 — không hỏi được thì cứ phát ra loa
+                    log.warning("Không đọc được danh sách loa: %r", e)
+                    temporary = False
             idle = now - net.last_rx if net.last_rx else None
             if (idle is None or idle > 3.0) and not waiting_logged:
                 log.info("Đang chờ dữ liệu từ sender... (kiểm tra IP / tường lửa nếu lâu)")
@@ -1262,8 +1276,9 @@ def _engine_loop(role, log, state):
                 run_sender(tx, log)
             else:
                 run_receiver(log, state)
-            if STOP_EVENT.is_set():
+            if STOP_EVENT.wait(0.2):
                 break
+            continue                         # tự đổi loa, không phải lỗi: mở lại ngay cho tiếng khỏi ngắt lâu
         except KeyboardInterrupt:
             log.info("Dừng theo yêu cầu.")
             return

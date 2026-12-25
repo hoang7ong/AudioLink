@@ -4,7 +4,8 @@ Truyền tiếng từ máy chơi game sang máy stream qua mạng LAN.
 
 ## Cài (cả hai máy)
 
-1. Riêng máy stream: cài VB-Audio Virtual Cable (vb-audio.com/Cable) rồi khởi động lại máy.
+1. Không bắt buộc, chỉ cho máy stream: cài VB-Audio Virtual Cable (vb-audio.com/Cable) rồi khởi động lại máy, để tiếng
+   vào thẳng OBS mà không phát ra loa. Không cài thì thêm **Application Audio Capture** trong OBS rồi chọn AudioLink.
 2. Tải `AudioLink-Setup.exe` ở mục **Releases** và chạy ở cả hai máy. Chọn cài cho **mọi người dùng**
    (all users) thì bộ cài tự mở tường lửa.
 3. Windows báo "Unknown publisher" vì bộ cài chưa có chữ ký số: bấm More info → Run anyway.
