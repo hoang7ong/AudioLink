@@ -122,6 +122,7 @@ def probe(run, say):
     with open(ps, "w", encoding="utf-8-sig") as f:
         f.write(TRY)
     os.environ.update(T_MSIX=msix, T_OUT=out, T_SIGN=kit("signtool.exe") or "", T_NAME=who["name"], T_PUB=who["publisher"])
+    os.environ.pop("PSModulePath", None)      # GitHub chạy bằng PowerShell 7, đường dẫn của nó làm PowerShell 5 nạp nhầm module
     run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps], timeout=300)
     text = "SAI: khong co ket qua"
     if os.path.exists(out + ".txt"):

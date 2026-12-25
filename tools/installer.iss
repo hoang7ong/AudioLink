@@ -61,12 +61,36 @@ begin
   Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
 end;
 
+{ Cai "cho moi nguoi" va cai "rieng toi" nam o hai thu muc. Con sot ban kia thi no van tu mo cung Windows va giu cho cua ban moi,
+  nen phai go no di. Cau hinh va may da ghep nam o %LOCALAPPDATA%\AudioLink nen khong mat. }
+procedure RemoveOtherCopy;
+var Root, R, I: Integer; Exe, Auto: String; HadAuto: Boolean;
+begin
+  if IsAdminInstallMode then Root := HKCU else Root := HKLM;
+  if not RegQueryStringValue(Root, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}_is1', 'UninstallString', Exe) then
+    if IsAdminInstallMode or not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppName}_is1', 'UninstallString', Exe) then
+      Exit;
+  Exe := RemoveQuotes(Exe);
+  if not FileExists(Exe) then Exit;
+  HadAuto := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}', Auto);
+  Log('Removing the other copy: ' + Exe);
+  ShellExec('', Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, R);
+  for I := 1 to 40 do begin
+    if not FileExists(Exe) then Break;
+    Sleep(500);
+  end;
+  { trinh go cu xoa luon muc mo cung Windows }
+  if HadAuto then
+    RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}', ExpandConstant('"{app}\AudioLink.exe" --autostart'));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var R: Integer;
 begin
   if CurStep = ssInstall then begin
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AudioLink.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
     Sleep(800);
+    RemoveOtherCopy;
   end;
 end;
 

@@ -202,6 +202,27 @@ def probe_update():
     say("      %sThu tu cap nhat: %s" % ("" if result == "ok" else "CANH BAO: ", result))
 
 
+def probe_two_copies():
+    """GitHub Actions: máy còn bản cài cho mọi người thì cài bản riêng tôi phải dọn bản kia, và vẫn mở cùng Windows."""
+    import winreg
+    key = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    new = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "AudioLink")
+    quiet = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    run([SETUP] + quiet + ["/ALLUSERS", "/TASKS=autostart"], timeout=180)
+    old = next((p for p in (os.path.join(os.environ[v], "AudioLink") for v in ("ProgramFiles", "ProgramFiles(x86)")) if os.path.exists(p)), "")
+    run([SETUP] + quiet + ["/CURRENTUSER", "/MERGETASKS=!autostart"], timeout=240)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            auto = winreg.QueryValueEx(k, "AudioLink")[0]
+    except OSError:
+        auto = ""
+    good = old and not os.path.exists(os.path.join(old, "AudioLink.exe")) and os.path.exists(os.path.join(new, "AudioLink.exe")) \
+        and new.lower() in auto.lower()
+    if os.path.exists(os.path.join(new, "unins000.exe")):
+        run([os.path.join(new, "unins000.exe")] + quiet, timeout=120)
+    say("      %sDon ban cu: %s" % ("" if good else "CANH BAO: ", "ok" if good else "SAI (cu: %s, tu mo: %s)" % (old or "khong cai duoc", auto)))
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")      # cmd cũ không in được chữ có dấu
     spare = "--spare" in sys.argv
@@ -227,6 +248,7 @@ def main():
         build_setup()
         if CI:
             probe_update()
+            probe_two_copies()
         try:
             if msix.build(run, say, os.path.dirname(EXE), VERSION) and CI:
                 msix.probe(run, say)
