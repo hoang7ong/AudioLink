@@ -75,6 +75,9 @@ bằng tay: ⚙ → **Kiểm tra bản mới**.
 
 - Nút ✕ chỉ ẩn cửa sổ, tiếng vẫn truyền. Tắt hẳn: chuột phải vào biểu tượng AudioLink cạnh đồng hồ
   (có thể nằm trong mũi tên ^) → **Thoát**. Bấm vào biểu tượng để mở lại.
-- ⚙ → **Mở cùng Windows**: bật máy là app tự chạy ẩn cạnh đồng hồ và tự nối lại.
+- ⚙ → **Mở cùng Windows**: bật máy là app tự chạy ẩn cạnh đồng hồ và tự nối lại. Muốn thấy cửa sổ thì bật thêm
+  **Hiện cửa sổ khi khởi động**.
+- ⚙ → **Tự động cập nhật**: chỉ cài ngay sau khi bật máy, hoặc lúc hai máy chưa kết nối. Nếu đã cài cho mọi
+  người dùng thì app chỉ báo có bản mới, bạn bấm cập nhật.
 - Rách tiếng: ở máy stream, ⚙ → tăng **Đệm chống rách tiếng** lên 4 hoặc 5.
 - Nghe lặp giọng: Windows → mic → Properties → Listen → bỏ tick "Listen to this device".

@@ -9,9 +9,11 @@ import os
 import socket
 import sys
 import threading
+import time
 
 import audiolink as A
 import link as L
+import minitray
 import msstore
 import updater
 
@@ -105,15 +107,18 @@ FIELDS = {
     "micd": ("receiver", "mic_delay_ms", "0"), "appd": ("receiver", "app_delay_ms", "0"),
     "tray_tip": ("DEFAULT", "tray_tip_shown", ""),
     "skip": ("DEFAULT", "skip_version", ""),
+    "boot": ("DEFAULT", "show_at_startup", ""),          # "1": mở cùng Windows thì hiện cửa sổ, "" là nằm ở khay
+    "autoup": ("DEFAULT", "auto_update", "1"),
+    "tried": ("DEFAULT", "auto_update_tried", ""),       # bản đã thử tự cài: hỏng thì thôi, để người dùng bấm
 }
 NEEDS_RESTART = {"sender": ("loop", "mic", "source"), "receiver": ("out", "margin")}
 
 
-TRAY = {     # mở, thoát, câu báo lần đầu bấm X
-    "en": ("Open AudioLink", "Exit", "AudioLink is still running here. Right-click the icon to exit."),
-    "vi": ("Mở AudioLink", "Thoát", "AudioLink vẫn đang chạy ở đây. Chuột phải vào biểu tượng để thoát."),
-    "zh": ("打开 AudioLink", "退出", "AudioLink 仍在此处运行。右键单击图标可退出。"),
-    "ja": ("AudioLink を開く", "終了", "AudioLink はここで動作しています。終了するにはアイコンを右クリックします。"),
+TRAY = {     # mở, thoát, câu báo lần đầu bấm X, câu báo có bản mới
+    "en": ("Open AudioLink", "Exit", "AudioLink is still running here. Right-click the icon to exit.", "Version {0} is available. Open AudioLink to update."),
+    "vi": ("Mở AudioLink", "Thoát", "AudioLink vẫn đang chạy ở đây. Chuột phải vào biểu tượng để thoát.", "Đã có bản {0}. Mở AudioLink để cập nhật."),
+    "zh": ("打开 AudioLink", "退出", "AudioLink 仍在此处运行。右键单击图标可退出。", "版本 {0} 已可用。打开 AudioLink 即可更新。"),
+    "ja": ("AudioLink を開く", "終了", "AudioLink はここで動作しています。終了するにはアイコンを右クリックします。", "バージョン {0} を利用できます。AudioLink を開いて更新してください。"),
 }
 LOCK_PORT = 50558                            # giữ chỗ để không mở trùng; bản mở sau gõ cửa vào đây
 
@@ -151,6 +156,7 @@ class Tray:
         self._icon.Text = "AudioLink"
         self._icon.ContextMenuStrip = self._menu
         self._icon.MouseClick += clicked
+        self._icon.BalloonTipClicked += lambda s, e: later(on_open)
         self._icon.Visible = True
         self._info = ToolTipIcon.Info
 
@@ -175,8 +181,10 @@ class Api:
         self._lock = threading.RLock()
         self._devices = None
         self._ask = None
-        self._tray = None
+        self._tray = self._mini = None       # _mini: biểu tượng lúc chạy ẩn, khi chưa có cửa sổ
         self._quitting = False
+        self._drawn = threading.Event()
+        self._born, self._quiet, self._told = time.monotonic(), False, ""
         self._up = updater.Updater("" if msstore.PACKAGED else VERSION, APP_DIR, self._log,
                                    before=lambda: self._tray_visible(False), failed=lambda: self._tray_visible(True))
         self._push = threading.Event()
@@ -190,6 +198,7 @@ class Api:
                             get_ip=lambda: self._cfg["ip"], **link_kw)
         self._link.start()
         threading.Thread(target=self._pusher, daemon=True).start()
+        threading.Thread(target=self._updating, daemon=True).start()
 
     # ---- cấu hình ----
     def _load(self):
@@ -268,7 +277,7 @@ class Api:
         """Lưu và áp dụng ngay. Đổi danh sách app không làm ngắt tiếng."""
         with self._lock:
             old = dict(self._cfg)
-            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip", "skip")})
+            self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip", "skip", "tried")})
             self._save()
             A.APP_LIST = self._cfg["apps"]
             self._delays()
@@ -285,8 +294,43 @@ class Api:
     # ---- cập nhật ----
     def _looking(self):
         """Cửa sổ có đang mở trước mắt người dùng không. Đang ẩn hay thu nhỏ thì không hỏi gì cả."""
-        form = self._window.native
-        return bool(form.Visible) and "Minimized" not in str(form.WindowState)
+        form = self._window.native if self._window is not None else None
+        return form is not None and bool(form.Visible) and "Minimized" not in str(form.WindowState)
+
+    def _updating(self):
+        """Tự cập nhật. Bộ cài phải tắt app vài giây nên chỉ cài trong 2 phút đầu sau khi mở máy, hoặc lúc chưa kết nối."""
+        if not self._up.enabled:
+            return
+        time.sleep(15)                        # vừa bật máy, để mạng lên đã
+        while not self._quitting:
+            try:
+                if self._cfg["autoup"] == "1":
+                    self._update_once()
+            except Exception as e:            # noqa: BLE001
+                self._log.warning("Tự cập nhật lỗi: %r", e)
+            time.sleep(30)
+
+    def _update_once(self):
+        new = self._up.check()                # tự giãn 6 tiếng một lần, gọi nhiều cũng không hỏi thêm
+        if new["status"] != "available" or new["version"] == self._cfg["skip"] or self._looking():
+            return                            # cửa sổ đang mở thì đã có nút trên đó
+        st = self._link.state
+        free = not st["pair"] and (not st["peer"] or self._quiet and time.monotonic() - self._born < 120)
+        if updater.everyone(sys.executable) or self._cfg["tried"] == new["version"]:
+            if self._told != new["version"]:  # cài cho mọi người thì Windows sẽ hỏi quyền: để người dùng tự bấm
+                self._told = new["version"]
+                self._tell(TRAY.get(self._cfg["lang"], TRAY["en"])[3].format(new["version"]))
+        elif free:
+            self._cfg["tried"] = new["version"]
+            self._save()
+            self._log.info("Tự cập nhật lên %s", new["version"])
+            self._up.start(quiet=True)
+
+    def _tell(self, text):
+        if self._mini is not None:
+            self._mini.tell(text)
+        elif self._tray is not None:
+            self._on_ui(lambda: self._tray.tell(text))
 
     def _update_state(self, state):
         return dict(state, store=msstore.PACKAGED, current=VERSION, skipped=bool(state["version"]) and state["version"] == self._cfg["skip"])
@@ -359,6 +403,8 @@ class Api:
             self._push.clear()
             w, p = self._window, self._link.state["pair"]
             if w is None:
+                if p and p["ask"]:            # đang chạy ẩn mà có máy xin ghép
+                    self._show()
                 continue
             try:
                 if p and p["ask"] and p["sid"] != asked:
@@ -426,6 +472,8 @@ class Api:
     def _tray_visible(self, on):
         """Bộ cài tắt ngang app: giấu biểu tượng trước để không còn icon ma."""
         try:
+            if self._mini is not None:
+                self._mini.show(on)
             if self._tray is not None:
                 self._on_ui(lambda: self._tray.show(on))
         except Exception:                     # noqa: BLE001
@@ -447,15 +495,48 @@ class Api:
         self._window.native.Invoke(Action(fn))
 
     def _show(self):
+        if self._window is None:              # đang chạy ẩn, chưa có cửa sổ: main() sẽ tạo
+            if self._mini is not None:
+                self._mini.finish("open")
+            return
+        form = self._window.native
+        asleep = form is not None and (not form.Visible or "Minimized" in str(form.WindowState))
+        if asleep:
+            self._drawn.clear()
         self._window.show()
         self._window.restore()
         try:
             self._on_ui(lambda: self._window.native.Activate())
         except Exception as e:                # noqa: BLE001
             self._log.warning("Không đưa được cửa sổ lên trước: %s", e)
+        if asleep:
+            threading.Thread(target=self._redraw, daemon=True).start()
+
+    def painted(self):
+        """Giao diện báo là vừa vẽ xong thật sự"""
+        self._drawn.set()
+
+    def _redraw(self, first=2):
+        """Hiện lại mà WebView2 vẫn chưa vẽ (cửa sổ xám) thì tắt bật phần giao diện cho nó vẽ lại"""
+        def again():
+            view = self._window.native.browser.webview
+            view.Visible = False
+            view.Visible = True
+        for n in range(3):
+            if self._drawn.wait(first if n == 0 else 2) or self._quitting or not self._window.native.Visible:
+                return
+            self._log.warning("Cửa sổ hiện mà chưa vẽ, vẽ lại")
+            try:
+                self._on_ui(again)
+            except Exception as e:            # noqa: BLE001
+                self._log.warning("Không vẽ lại được: %s", e)
 
     def _exit(self):
         self._quitting = True
+        if self._window is None:
+            if self._mini is not None:
+                self._mini.finish("exit")
+            return
         if self._tray is not None:
             tray, self._tray = self._tray, None
             try:
@@ -557,7 +638,6 @@ def _wake():
 
 def _probe_window(api, path):
     """tools/build.py: thử nút X, Alt+F4, mở lại và Exit trên Windows thật."""
-    import time
     guard = threading.Timer(60, lambda: os._exit(3))      # treo thì tự thoát
     guard.daemon = True
     guard.start()
@@ -595,6 +675,59 @@ def _probe_window(api, path):
                 steps.append("mo-cung-windows=SAI(%r)" % e)
         with updater.open_url("https://github.com/robots.txt") as r:
             steps.append("mang=%s" % ("ok" if r.status == 200 else "SAI"))
+    except BaseException:                     # noqa: BLE001
+        import traceback
+        steps.append("SAI\n" + traceback.format_exc())
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(" ".join(steps))
+    api._exit()
+
+
+def _look(form, save):
+    """→ số màu khác nhau thấy trên màn hình ở chỗ cửa sổ (cửa sổ xám trống chỉ có một, hai màu), -1 nếu không chụp được"""
+    try:
+        import clr
+        clr.AddReference("System.Drawing")
+        from System.Drawing import Bitmap, Graphics
+        b = form.Bounds
+        shot = Bitmap(b.Width, b.Height)
+        Graphics.FromImage(shot).CopyFromScreen(b.X, b.Y, 0, 0, shot.Size)
+        shot.Save(save)
+        return len({shot.GetPixel(x, y).ToArgb() for x in range(4, b.Width - 4, 4) for y in range(4, b.Height - 4, 4)})
+    except Exception:                         # noqa: BLE001
+        return -1
+
+
+def _probe_quiet(api, path):
+    """tools/build.py: chạy ẩn như lúc mở cùng Windows, mở cửa sổ lên rồi nhìn xem bên trong có gì không."""
+    guard = threading.Timer(90, lambda: os._exit(3))
+    guard.daemon = True
+    guard.start()
+    steps = []
+
+    def drawn(name):
+        form = api._window.native
+        ok = api._drawn.wait(15)
+        time.sleep(1.5)
+        n = _look(form, os.path.join(os.path.dirname(os.path.abspath(path)), "window-%s.png" % name))
+        steps.append("%s=%s(%d mau)" % (name, "ok" if ok and form.Visible and (n >= 8 or n < 0) else "SAI", n))
+    try:
+        for _ in range(60):
+            if api._mini is not None and api._mini.added:
+                break
+            time.sleep(0.25)
+        steps.append("khay=%s" % ("ok" if api._mini is not None and api._mini.added and api._window is None else "SAI"))
+        time.sleep(2)
+        api._show()
+        for _ in range(80):
+            if api._window is not None and api._window.native is not None and api._tray is not None:
+                break
+            time.sleep(0.25)
+        drawn("mo-tu-khay")
+        api.close()
+        time.sleep(4)
+        api._show()
+        drawn("mo-lai")
     except BaseException:                     # noqa: BLE001
         import traceback
         steps.append("SAI\n" + traceback.format_exc())
@@ -658,10 +791,22 @@ def main():
     except Exception:                         # noqa: BLE001
         pass
     api = Api()
+    check = sys.argv[-1] if "--selftest-quiet" in sys.argv else None
+    api._quiet = bool(check or "--tray" in sys.argv or auto and api._cfg["boot"] != "1")
+    if api._quiet:
+        api._mini = minitray.MiniTray("AudioLink", ICON, lambda: list(zip(TRAY.get(api._cfg["lang"], TRAY["en"]), (api._show, api._exit))))
+    threading.Thread(target=api._listen, args=(lock,), daemon=True).start()
+    if check:
+        threading.Thread(target=_probe_quiet, args=(api, check), daemon=True).start()
+    if api._quiet:
+        answer = api._mini.run()
+        api._mini = None
+        if answer == "exit":
+            api._stop()
+            return
     win = api._window = webview.create_window(
         "AudioLink", html=html, js_api=api, width=WIN_W, height=WIN_H, resizable=False,
         background_color="#202020", frameless=True, easy_drag=False,
-        minimized=auto,
     )
 
     def on_shown():
@@ -677,12 +822,7 @@ def main():
             api._attach()
         except Exception as e:                # noqa: BLE001
             api._log.warning("Không gắn được khay hệ thống: %s", e)
-        threading.Thread(target=api._listen, args=(lock,), daemon=True).start()
-        if auto and api._tray is not None:    # bật cùng Windows: nằm yên ở khay
-            win.hide()
-            nap = threading.Timer(20, api._sleep)
-            nap.daemon = True
-            nap.start()                       # chờ giao diện nạp xong đã
+        threading.Thread(target=api._redraw, args=(15,), daemon=True).start()
         if "--selftest-update" in sys.argv:   # tools/build.py: thử cài đè rồi tự mở lại
             threading.Timer(3, lambda: api._up.install(sys.argv[-1])).start()
         if probe:

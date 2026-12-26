@@ -1,6 +1,6 @@
 # AudioLink privacy policy
 
-Last updated: December 25, 2026
+Last updated: December 26, 2026
 
 AudioLink sends audio between two of your own PCs on your local network. It has no accounts, ads, analytics or tracking, and there is no AudioLink server. The developer does not receive any of your data.
 
@@ -26,7 +26,7 @@ To remove the pairing, open Settings and choose to forget the paired PC. Uninsta
 ## Internet connections
 
 - **Microsoft Store version:** AudioLink itself does not connect to the internet. Microsoft delivers updates.
-- **GitHub version:** while its window is open, AudioLink asks GitHub whether a new version is available, and downloads it if you choose to update. GitHub receives your IP address, as with any website. See the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+- **GitHub version:** AudioLink asks GitHub every 6 hours whether a new version is available, and downloads it. You can turn off **Update automatically** in settings; AudioLink then asks only while its window is open, and downloads only when you choose to update. GitHub receives your IP address, as with any website. See the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
 
 The window is drawn with Microsoft Edge WebView2, a Windows component covered by the [Microsoft privacy statement](https://privacy.microsoft.com/privacystatement).
 

@@ -49,7 +49,7 @@ Filename: "{sys}\netsh.exe"; \
   Check: IsAdminInstallMode; Flags: runhidden
 Filename: "{app}\AudioLink.exe"; Description: "Open AudioLink"; Flags: nowait postinstall skipifsilent
 ; App tu cap nhat (updater.py): cai im lang xong thi mo lai
-Filename: "{app}\AudioLink.exe"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate
+Filename: "{app}\AudioLink.exe"; Parameters: "{code:RelaunchArgs}"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AudioLink UDP"""; \
@@ -58,7 +58,12 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [Code]
 function IsSelfUpdate: Boolean;
 begin
-  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') <> '0');
+end;
+
+function RelaunchArgs(Param: String): String;
+begin
+  if ExpandConstant('{param:relaunch|0}') = '2' then Result := '--tray' else Result := '';
 end;
 
 { Cai "cho moi nguoi" va cai "rieng toi" nam o hai thu muc. Con sot ban kia thi no van tu mo cung Windows va giu cho cua ban moi,

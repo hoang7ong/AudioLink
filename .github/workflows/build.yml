@@ -25,7 +25,9 @@ jobs:
         if: always()
         with:
           name: build-log
-          path: build-log.txt
+          path: |
+            build-log.txt
+            build/window-*.png
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()

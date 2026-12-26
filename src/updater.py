@@ -2,8 +2,7 @@
 """
 updater.py — hỏi bản mới, tải và cài khi người dùng bấm.
 
-Không có luồng chạy nền: chỉ hỏi GitHub khi giao diện gọi check(), mà giao diện chỉ gọi lúc
-cửa sổ đang mở. Bản có cảnh báo khi build được đánh dấu pre-release nên app không thấy.
+Hỏi GitHub khi giao diện hoặc phần tự cập nhật (AudioLink.pyw, _updating) gọi check(). Bản có cảnh báo khi build được đánh dấu pre-release nên app không thấy.
 """
 
 import hashlib
@@ -43,13 +42,17 @@ def open_url(url, timeout=10):
     return urllib.request.urlopen(req, timeout=timeout, context=ctx)
 
 
-def setup_args(exe):
-    """Cài đè đúng kiểu đã cài (mọi người dùng hay riêng tôi), giữ nguyên lựa chọn mở cùng Windows."""
+def everyone(exe):
+    """Cài cho mọi người (trong Program Files) thì mỗi lần cập nhật Windows hỏi quyền Admin"""
     exe = os.path.normcase(os.path.abspath(exe))
     roots = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
-    everyone = any(r and exe.startswith(os.path.normcase(r) + os.sep) for r in roots)
-    return ["/SILENT", "/SP-", "/NORESTART", "/MERGETASKS=!autostart", "/relaunch=1",
-            "/ALLUSERS" if everyone else "/CURRENTUSER"]
+    return any(r and exe.startswith(os.path.normcase(r) + os.sep) for r in roots)
+
+
+def setup_args(exe, quiet=False):
+    """Cài đè đúng kiểu đã cài (mọi người dùng hay riêng tôi), giữ nguyên lựa chọn mở cùng Windows."""
+    return ["/VERYSILENT" if quiet else "/SILENT", "/SUPPRESSMSGBOXES" if quiet else "/SP-", "/NORESTART", "/MERGETASKS=!autostart",
+            "/relaunch=2" if quiet else "/relaunch=1", "/ALLUSERS" if everyone(exe) else "/CURRENTUSER"]
 
 
 class Updater:
@@ -61,6 +64,7 @@ class Updater:
         self.status = "idle"                 # idle · none · nonet · available · downloading · installing
         self.found = None                    # {"version", "size", "sha256"}
         self.progress = 0
+        self.quiet = False
         self.error = ""                      # mã để giao diện dịch
         self._next = 0.0
         self._busy = threading.Lock()
@@ -100,9 +104,11 @@ class Updater:
         return self.state()
 
     # ---- tải và cài ----
-    def start(self):
+    def start(self, quiet=False):
+        """quiet: tự cập nhật, cài xong mở lại ở khay chứ không hiện cửa sổ"""
         if self.status == "available" and self._busy.acquire(blocking=False):
             self._cancel.clear()
+            self.quiet = quiet
             self.status, self.progress, self.error = "downloading", 0, ""
             threading.Thread(target=self._work, daemon=True).start()
         return self.state()
@@ -154,7 +160,7 @@ class Updater:
         self.before()
         env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
         try:
-            code = subprocess.Popen([path] + setup_args(sys.executable), env=env).wait()
+            code = subprocess.Popen([path] + setup_args(sys.executable, self.quiet), env=env).wait()
         except OSError as e:
             code = e
         self.log.warning("Bộ cài dừng giữa chừng (mã %s)", code)       # hay gặp: bấm No khi Windows hỏi quyền

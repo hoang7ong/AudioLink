@@ -97,7 +97,7 @@ def build_exe():
             "--add-data", app_version() + os.pathsep + ".",
             "--collect-all", "pyaudiowpatch", "--collect-all", "webview",
             "--hidden-import", "audiolink", "--hidden-import", "proc_capture", "--hidden-import", "link",
-            "--hidden-import", "updater", "--hidden-import", "msstore", "--collect-data", "certifi",
+            "--hidden-import", "updater", "--hidden-import", "msstore", "--hidden-import", "minitray", "--collect-data", "certifi",
             os.path.join("src", "AudioLink.pyw")]
     extra = ["--collect-all", "winrt"] + [x for m in ("windows.foundation", "windows.foundation.collections", "windows.applicationmodel",
                                                       "windows.applicationmodel.activation") for x in ("--hidden-import", "winrt." + m)]
@@ -121,6 +121,7 @@ def selftest():
         say("      Tu kiem tra AudioLink.exe: OK")
         if CI:                    # trên máy thật thì thôi, khỏi mở cửa sổ và đụng cấu hình
             probe_window()
+            probe_window("--selftest-quiet", "Mo tu khay")
         return True
     say("[!] CANH BAO: AudioLink.exe chua qua duoc buoc tu kiem tra:\n" + text)
     if CI:                        # bản phát hành thì phải chạy được, không cho qua
@@ -128,18 +129,18 @@ def selftest():
     return False
 
 
-def probe_window():
+def probe_window(flag="--selftest-window", name="Thu cua so"):
     """Mở cửa sổ thật, thử nút X và Exit. Chỉ ghi lại kết quả, không chặn việc phát hành."""
     out = os.path.join(ROOT, "build", "window.txt")
     if os.path.exists(out):
         os.remove(out)
-    code = run([EXE, "--selftest-window", out], timeout=120)
+    code = run([EXE, flag, out], timeout=120)
     text = "khong co ket qua"
     if os.path.exists(out):
         with open(out, encoding="utf-8") as f:
             text = f.read().strip()
-    bad = code or "SAI" in text or "mang=ok" not in text
-    say("      %sThu cua so (ma thoat %s): %s" % ("CANH BAO: " if bad else "", code, text))
+    bad = code or "SAI" in text or "mang=ok" not in text and "mo-lai=ok" not in text
+    say("      %s%s (ma thoat %s): %s" % ("CANH BAO: " if bad else "", name, code, text))
 
 
 def find_iscc():

@@ -28,7 +28,11 @@ Closing the window keeps AudioLink running in the system tray. To quit, right-cl
 
 ## Updates
 
-When the window is open, AudioLink checks for a new version. Press **Update available** to install it, or keep the version you have. It never checks or notifies you while it is hidden in the tray.
+AudioLink updates itself by default. It checks GitHub every 6 hours and installs right after startup, or while the two PCs are not connected, so it does not interrupt a stream. If it is installed for all users, Windows needs your permission, so AudioLink shows a notification instead. You can turn off **Update automatically** in settings and use the **Update available** button.
+
+## Startup
+
+Turn on **Start with Windows** to open AudioLink when you sign in. It starts in the notification area. To see the window as well, turn on **Show window at startup**.
 
 ## Set up OBS
 
