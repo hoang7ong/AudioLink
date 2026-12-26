@@ -40,7 +40,19 @@ app, AudioLink báo lỗi chứ không tự chuyển sang gửi tất cả.
 1. Settings → Audio → Sample Rate: 48 kHz.
 2. Thêm **Audio Input Capture** → chọn **CABLE Output**.
 3. Tắt tiếng của capture card trong Audio Mixer để khỏi chồng hai đường tiếng.
-4. Tiếng lệch hình thì chỉnh **Sync Offset** của CABLE Output.
+4. Tiếng lệch hình thì xem mục dưới.
+
+## Khớp tiếng với hình (camera cắm ở máy stream)
+
+Hình từ camera và card capture thường tới OBS chậm hơn tiếng. Trên **máy stream**, mở ⚙ trong AudioLink:
+
+- **Trễ micro**: cho giọng khớp mồm trên camera.
+- **Trễ tiếng ứng dụng**: cho tiếng game khớp hình game.
+
+Chỉnh tới đâu có tác dụng tới đó. Cách tìm số: quay trong OBS, vỗ tay trước camera, mở video xem từng khung hình rồi đếm
+từ lúc nghe tiếng tới lúc hai tay chạm nhau. Một khung hình khoảng 17 ms ở 60 fps, 33 ms ở 30 fps.
+
+Nếu tiếng ra **sau** hình: để trễ bằng 0 và làm chậm camera. Chuột phải camera trong OBS → **Filters → Video Delay (Async)**.
 
 ## Không thấy CABLE Input
 

@@ -102,6 +102,7 @@ FIELDS = {
     "loop": ("sender", "loopback_device_name", ""), "mic": ("sender", "mic_device_name", ""),
     "source": ("sender", "audio_source", "all"), "apps": ("sender", "app_list", ""),
     "out": ("receiver", "output_device_name", ""), "margin": ("receiver", "jitter_margin_ms", "2"),
+    "micd": ("receiver", "mic_delay_ms", "0"), "appd": ("receiver", "app_delay_ms", "0"),
     "tray_tip": ("DEFAULT", "tray_tip_shown", ""),
     "skip": ("DEFAULT", "skip_version", ""),
 }
@@ -199,11 +200,16 @@ class Api:
             pass
         c = {k: cp.get(s, n, fallback=d) if s == "DEFAULT" or cp.has_section(s) else d
              for k, (s, n, d) in FIELDS.items()}
-        try:
-            c["margin"] = float(c["margin"])
-        except ValueError:
-            c["margin"] = 2.0
+        for k, d in (("margin", 2.0), ("micd", 0.0), ("appd", 0.0)):
+            try:
+                c[k] = float(c[k])
+            except ValueError:
+                c[k] = d
         return c
+
+    def _delays(self):
+        """Khớp tiếng với hình: engine đọc hai số này liên tục nên không cần khởi động lại"""
+        A.MIC_DELAY_MS, A.APP_DELAY_MS = float(self._cfg["micd"]), float(self._cfg["appd"])
 
     def _save(self):
         cp = configparser.ConfigParser(interpolation=None)
@@ -265,6 +271,7 @@ class Api:
             self._cfg.update({k: cfg[k] for k in FIELDS if k in cfg and k not in ("role", "tray_tip", "skip")})
             self._save()
             A.APP_LIST = self._cfg["apps"]
+            self._delays()
             if self._running() and any(old[k] != self._cfg[k] for k in NEEDS_RESTART[self._cfg["role"]]):
                 self._stop()
                 self._start()
@@ -373,6 +380,7 @@ class Api:
         A.LOOPBACK_DEVICE_NAME, A.MIC_DEVICE_NAME, A.MIC_ENABLED = c["loop"], c["mic"], bool(c["mic"])
         A.AUDIO_SOURCE, A.APP_LIST = c["source"], c["apps"]
         A.OUTPUT_DEVICE_NAME, A.JITTER_MARGIN_MS = c["out"], float(c["margin"])
+        self._delays()
         A.LISTEN_PORT = A.UDP_PORT
         A.ALL_VIA = None                      # thử lại cách thu tốt nhất
         A.STOP_EVENT.clear()

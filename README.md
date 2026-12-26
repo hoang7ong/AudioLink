@@ -36,7 +36,18 @@ When the window is open, AudioLink checks for a new version. Press **Update avai
 2. Add an **Application Audio Capture** source and choose AudioLink. You will also hear the audio on the streaming PC.
    To keep it silent there, install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (optional), then add **Audio Input Capture** with **CABLE Output** instead.
 3. Mute the capture card in the Audio Mixer so the sound isn't doubled.
-4. If audio and video don't line up, adjust **Sync Offset** for that source.
+4. If the sound comes before the picture, see below.
+
+## Match sound and picture
+
+Cameras and capture cards usually reach OBS later than audio. On the **streaming PC**, open Settings in AudioLink:
+
+- **Microphone delay** matches your voice to your lips on camera.
+- **App audio delay** matches game audio to the captured game picture.
+
+Changes apply immediately. To find the value, record in OBS while you clap in front of the camera, then count the frames between the sound and the hands meeting. One frame is about 17 ms at 60 fps, or 33 ms at 30 fps.
+
+If the sound comes *after* the picture, keep the delay at 0 and delay the camera instead: right-click it in OBS, **Filters → Video Delay (Async)**.
 
 ## Games and anti-cheat
 

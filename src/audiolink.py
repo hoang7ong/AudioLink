@@ -48,6 +48,11 @@ CABLE = "CABLE Input"
 DEVICE_BLOCK_FRAMES = 240
 # JITTER_MARGIN_MS: đệm dự phòng ở Máy B. Mạng dây: 2.0. Wi-Fi: 8-15.
 JITTER_MARGIN_MS = 2.0
+# MIC_DELAY_MS, APP_DELAY_MS: [receiver] cố ý phát mic / tiếng ứng dụng chậm lại ngần này, cho khớp hình camera
+#   và hình game (hình thường tới OBS chậm hơn tiếng). Đổi lúc đang chạy là ăn ngay, không ngắt tiếng.
+MIC_DELAY_MS = 0.0
+APP_DELAY_MS = 0.0
+MAX_DELAY_MS = 1000.0
 # EXCLUSIVE_OUTPUT: Máy B mở CABLE ở chế độ độc quyền (bỏ qua mixer Windows) → trễ
 #   thấp hơn vài ms, giống cách Voicemeeter/ASIO làm. Chỉ bật nếu CABLE đang để 48000 Hz.
 #   Nếu bật mà lỗi "device unavailable", đặt lại False.
@@ -962,6 +967,36 @@ def run_sender(tx, log):
 # VAI RECEIVER — chạy trên MÁY B (Streaming PC): nhận + phát cho OBS
 # ============================================================================
 
+class Delay:
+    """Giữ tiếng lại một khoảng rồi mới phát. Đổi khoảng này thì trượt dần sang, không nghe tiếng bụp."""
+
+    def __init__(self, rate):
+        self.rate, self.d, self.hist = rate, 0, None         # d: số khung đang trễ; hist: đúng d khung gần nhất
+
+    def run(self, y, n, ms):
+        """y: n khung mới, None là không có gì để phát"""
+        want = int(max(0.0, min(MAX_DELAY_MS, ms)) * self.rate / 1000)
+        if not want and not self.d:
+            return y
+        if y is None:
+            y = np.zeros((n, STREAM_CHANNELS), np.float32)
+        x = y if self.hist is None else np.concatenate((self.hist, y))
+        out = x[len(x) - self.d - n:len(x) - self.d].copy()
+        if want != self.d:
+            lack = want + n - len(x)
+            if lack > 0:                                       # chưa có tiếng cũ tới mức đó: thêm im lặng, nối êm
+                f = min(len(x), int(self.rate * 0.002))
+                x = np.concatenate((np.zeros((lack, STREAM_CHANNELS), np.float32), x))
+                x[lack:lack + f] *= np.linspace(0.0, 1.0, f, dtype=np.float32)[:, None]
+            f = min(n, int(self.rate * 0.02))
+            r = np.ones((n, 1), np.float32)
+            r[:f, 0] = np.linspace(0.0, 1.0, f, dtype=np.float32)
+            out = out * (1.0 - r) + x[len(x) - want - n:len(x) - want] * r
+            self.d = want
+        self.hist = x[len(x) - want:] if want else None
+        return out
+
+
 class InStream:
     """Một nguồn đang nhận: đánh số gói, che gói mất, đổ vào bộ đệm riêng."""
     FADE = np.linspace(0.0, 1.0, 96, dtype=np.float32)[:, None]
@@ -970,6 +1005,7 @@ class InStream:
         self.rate = rate
         self.eb = ElasticBuffer(rate, out_rate, STREAM_CHANNELS, margin_ms=JITTER_MARGIN_MS,
                                 max_margin_ms=MAX_MARGIN_MS, adaptive=ADAPTIVE_MARGIN)
+        self.delay = Delay(out_rate)
         self.expect = None
         self.last = None
         self.lost = self.late = 0
@@ -1026,8 +1062,8 @@ class NetReceiver(threading.Thread):
 
     def mix(self, n):
         out = None
-        for s in list(self.streams.values()):
-            y = s.eb.pull(n)
+        for sid, s in list(self.streams.items()):
+            y = s.delay.run(s.eb.pull(n), n, MIC_DELAY_MS if sid == S_MIC else APP_DELAY_MS)
             if y is not None:
                 out = y if out is None else out + y
         if out is None:
